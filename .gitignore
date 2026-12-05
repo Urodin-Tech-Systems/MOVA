@@ -1,0 +1,44 @@
+﻿# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Test output
+playwright-report/
+test-results/
+
+# Local databases and logs
+*.sqlite3
+*.log
+
+# Certificates and keys
+infra/nginx/certs/
+*.pem
+*.key
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

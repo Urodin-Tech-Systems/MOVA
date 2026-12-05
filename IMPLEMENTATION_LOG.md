@@ -1,0 +1,162 @@
+# MOVA Implementation Log
+
+This log records **actual** work and test execution. A plan or intention is never
+recorded as completed work.
+
+---
+
+## 2026-12-05 — Foundation 0.1 verification
+
+### Objective
+
+Complete and verify the engineering foundation: migrations, PostgreSQL roles and
+RLS, tenant-isolation tests, frontend shell and CI.
+
+### Work completed
+
+- Installed backend dependencies with `uv sync --extra dev` (Django 5.2.20,
+  DRF 3.16.1, psycopg 3.3.9, pytest 8.4.2, pytest-django 4.14.0, ruff 0.17.6).
+- Generated initial migrations for `tenants`, `organizations`, `identity`,
+  `audit` and `events`.
+- Added `config.settings.migrate` so migrations run as `mova_migrator`.
+- Added the PostgreSQL RLS migration
+  (`tenants/migrations/0002_rls_foundation.py`) with fail-closed policies,
+  forced RLS, context functions and runtime grants.
+- Added default privileges for future tables created by `mova_migrator`.
+- Added `SEED_DATABASE_URL`/`seed` alias and updated `.env.example`.
+- Fixed psql `\getenv` variable usage in the init and provisioning scripts.
+- Configured database connections with `connect_timeout=5` and `127.0.0.1`
+  (avoids Windows IPv6 fallback delays).
+- Created local `.env` with random local-only credentials (gitignored).
+- Created `tests/unit`, `tests/integration` and
+  `tests/security/test_rls_isolation.py`.
+- Created the Next.js/TypeScript/Tailwind shell in `apps/web` and installed
+  dependencies (`package-lock.json`).
+- Created `.github/workflows/ci.yml`.
+- Added operations and security documentation:
+  `docs/operations/WINDOWS-DEVELOPMENT.md`,
+  `docs/operations/COMMANDS.md`, `docs/security/TENANT-ISOLATION.md`.
+
+### Commands executed and results
+
+```text
+uv sync --extra dev
+  Installed 18 packages (Django 5.2.20, DRF 3.16.1, psycopg 3.3.9, ...)
+
+uv run python apps/api/manage.py check
+  System check identified no issues (0 silenced).
+
+uv run python apps/api/manage.py migrate --noinput
+  Applied all migrations on SQLite: OK.
+
+uv run python apps/api/manage.py migrate --noinput --settings=config.settings.migrate
+  Applied tenants.0002_rls_foundation and all dependencies on PostgreSQL 16: OK.
+
+uv run python apps/api/manage.py seed_development
+  Seeded tenant 'demo', organization 'HQ', user 'admin@mova.local'.
+
+uv run python -m ruff check apps/api tests
+  All checks passed!
+
+uv run python -m pytest tests/unit tests/integration -q
+  10 passed in 0.59s.
+
+uv run python -m pytest -q
+  10 passed, 1 skipped in 0.50s.
+  (RLS module skipped because RUN_RLS_INTEGRATION was not set.)
+
+$env:RUN_RLS_INTEGRATION="1"; uv run python -m pytest tests/security -q
+  7 passed in 1.26s.
+
+npm install (apps/web)
+  added 387 packages.
+
+npm run lint (apps/web)
+  passed (ESLint 9 flat config via eslint-config-next).
+
+npm run typecheck (apps/web)
+  passed.
+
+npm run build (apps/web)
+  Next.js 16.5.0 production build succeeded; routes: / (dynamic), /_not-found.
+
+uv run python apps/api/manage.py makemigrations --check --dry-run
+  No changes detected.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 env
+  Reported Python 3.13.15, uv 0.13.9, Node 24.19.0, Docker 29.7.2,
+  Compose v5.5.0; .env present.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 db-provision
+  Role provisioning completed idempotently.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 migrate
+  No migrations to apply.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 seed
+  Seeded tenant 'demo', organization 'HQ', user 'admin@mova.local'.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 test-rls
+  7 passed in 1.39s.
+
+powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 check
+  ruff passed; 10 passed, 1 skipped; frontend lint, typecheck and build passed.
+
+uv run python apps/api/manage.py check --settings=config.settings.prod
+  System check identified no issues (0 silenced).
+```
+
+### Final verification (2026-12-05)
+
+- `scripts/powershell/mova.ps1 check`: `ruff` passed; 12 unit/integration tests
+  passed, 1 RLS module skipped by design; frontend lint, typecheck and build
+  passed.
+- `scripts/powershell/mova.ps1 test-rls`: 7 PostgreSQL RLS tests passed.
+- HTTP smoke test: `GET /api/v1/health/live` returned 200
+  `{"status":"ok","service":"mova-api"}`; `GET /api/v1/health/ready` returned
+  200 `{"status":"ready"}`; the production frontend on port 3100 returned 200
+  and rendered MOVA, Foundation 0.1 and the live API status.
+- Tenant-context hardening added: malformed `X-Tenant-ID` is ignored, and
+  suspended tenants are excluded from membership resolution. Two regression
+  tests were added; the suite is now 12 unit/integration tests.
+- Security review confirmed `mova_app` is `NOSUPERUSER`, `NOCREATEROLE`,
+  `NOCREATEDB`, `NOBYPASSRLS`; `audit_events` grants for `mova_app` are
+  `SELECT`/`INSERT` only; all seven tenant tables are owned by `mova_migrator`
+  with RLS enabled and forced.
+- Secret scan of 103 staged files found no known local secret values, no
+  token/private-key patterns, no sensitive filenames and no files over 1 MB.
+  `.env`, `db.sqlite3`, `.venv`, `apps/web/.next` and `node_modules` are ignored.
+- GitHub API verification (stored credential) returned
+  `Urodin-Tech-Systems/MOVA`, `private: true`, `visibility: private`,
+  `size: 0`, `default_branch: main`.
+
+### Security evidence
+
+- Catalog check confirmed RLS enabled **and forced** on `tenants`,
+  `organizations`, `sites`, `tenant_memberships`, `organization_memberships`,
+  `audit_events` and `outbox_events`.
+- Seven policies exist; membership tables have separate `SELECT` (self-read)
+  and `ALL` policies.
+- RLS tests prove: fail-closed without context; tenant A cannot read or update
+  tenant B rows; cross-tenant inserts are rejected; self-membership reads work;
+  `audit_events` UPDATE/DELETE are denied to `mova_app`; outbox rows are
+  tenant-isolated.
+- No secrets were written to tracked files. `.env` is local and gitignored.
+
+### Known issues
+
+- `gh` is not authenticated; Git push authentication works through the stored
+  credential manager.
+- GitHub Actions CI has not executed yet; the first run follows the initial push.
+- Architecture `.docx` and portfolio PDF absent.
+- Docker Desktop WSL integration disabled for Ubuntu.
+- PostgreSQL is exposed on host port 5433 because 5432 is used by UTS OpsPilot.
+- Console-script shims (`pytest.exe`, `ruff.exe`) are blocked by Windows
+  Application Control; use `uv run python -m ...`.
+- `next build` updated `apps/web/tsconfig.json` (`jsx: react-jsx` and an extra
+  `.next/dev/types` include) as required by Next.js.
+
+### Git
+
+- Git repository initialized on branch `main`.
+- Initial commit and first push to the verified private remote are in progress.

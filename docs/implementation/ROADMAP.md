@@ -1,0 +1,25 @@
+# MOVA Implementation Roadmap
+
+Derived from Architecture v2.0 §27. Only the current phase is approved for implementation.
+
+| Phase | Scope | Exit condition | Status |
+|---|---|---|---|
+| 0 — Engineering foundation | Repo, CI, environment, coding standards, Next/Django skeleton, PostgreSQL, tenant context, migrations, observability, ADRs, security baseline | Fresh environment reproducible; CI and tenant-isolation foundation proven | **VERIFIED LOCALLY (Foundation 0.1); CI pending first remote run** |
+| 1 — Platform core | Tenant/org hierarchy, identity, permissions/scopes, org CMS, audit, documents, forms, workflow, notifications, entitlements | Customer configures organization, roles, policies, forms and approvals without code changes | Planned |
+| 2 — Operational execution | Requests, finance request/commitment, procurement, suppliers, receipts, inventory, budget controls, cash/payment records | Procurement-to-stock and request lifecycles work | Planned |
+| 3 — Finance integrity | Double-entry GL, AP/AR, advances, liquidation, refunds, reconciliation, close | Balanced, traceable financial outcomes | Planned |
+| 4 — Enterprise resources | Assets, maintenance, workforce, travel, fleet, logistics, contracts, projects/grants | Cross-domain accountability and project/funder reporting | Planned |
+| 5 — Field/offline/integrations | PWA offline workspace, sync protocol, conflicts, provider adapters | Offline flows pass tests; connectors reconcile safely | Planned |
+| 6 — Intelligence and deployment breadth | Analytics, dedicated/customer-hosted/hybrid profiles, DR, SSO, enterprise operations | All deployment profiles meet acceptance | Planned |
+
+## Foundation 0.1 milestones
+
+| Milestone | Outcome |
+|---|---|
+| M0.1 | Repository and engineering governance |
+| M0.2 | Reproducible development environment and Docker foundation |
+| M0.3 | Next.js and Django application skeleton |
+| M0.4 | PostgreSQL integration and migrations |
+| M0.5 | Tenant and organization foundations |
+| M0.6 | RLS and tenant-isolation tests |
+| M0.7 | CI, quality checks and operational documentation |
