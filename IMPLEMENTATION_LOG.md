@@ -136,6 +136,14 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
   `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`. Both jobs passed:
   `Backend (lint, migrations, tests, RLS)` and
   `Frontend (lint, typecheck, build)`.
+- Dependabot reported 11 open alerts (6 high, 5 medium) after the initial
+  push, all in DRF `3.16.1` (fixed in `3.18.2`) and pytest `8.4.2` (fixed in
+  `9.0.3`). Upgraded to DRF `3.18.3` and pytest `9.2.0`; lint, 12
+  unit/integration tests, 7 RLS tests, and the frontend build all passed
+  again. Open Dependabot alerts reached 0.
+- GitHub Actions CI run `47477387128` then completed with
+  `conclusion: success` on `ae995ee47314ef36445cc42ec5dd8117731127a2`; backend
+  and frontend jobs both passed.
 
 ### Security evidence
 
@@ -149,6 +157,8 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
   `audit_events` UPDATE/DELETE are denied to `mova_app`; outbox rows are
   tenant-isolated.
 - No secrets were written to tracked files. `.env` is local and gitignored.
+- Dependency advisories were remediated: DRF `3.16.1` and pytest `8.4.2` were
+  upgraded to `3.18.3` and `9.2.0`; open Dependabot alerts went from 11 to 0.
 
 ### Known issues
 
@@ -170,6 +180,8 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
   (`feat: establish MOVA Foundation 0.1`).
 - Documentation commit: `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`
   (`docs: record Foundation 0.1 initial push`).
+- Security remediation commit: `ae995ee47314ef36445cc42ec5dd8117731127a2`
+  (`fix: upgrade DRF and pytest to patched versions`).
 - Pushed to `origin` (`https://github.com/Urodin-Tech-Systems/MOVA.git`);
   `main` tracks `origin/main`.
 - No force-push was used; the remote was empty before the initial push.

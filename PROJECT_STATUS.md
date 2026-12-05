@@ -15,8 +15,8 @@
 
 - Engineering governance and documentation structure (`AGENTS.md`, ADRs,
   roadmap, testing and security notes, operations commands).
-- Backend dependency environment via uv (Django 5.2.20, DRF 3.16.1,
-  psycopg 3.3.9, pytest 8.4.2, pytest-django 4.14.0, ruff 0.17.6).
+- Backend dependency environment via uv (Django 5.2.20, DRF 3.18.3,
+  psycopg 3.3.9, pytest 9.2.0, pytest-django 4.14.0, ruff 0.17.6).
 - Django system check: no issues.
 - Initial migrations for tenants, organizations, identity, audit and events.
 - PostgreSQL 16 integration through Docker Compose.
@@ -40,12 +40,16 @@
 - GitHub Actions CI workflow authored for backend + frontend.
 - GitHub remote verified **private**, empty (`size: 0`) with default branch
   `main`; Git authentication verified via the stored credential.
-- Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4` and documentation
-  commit `7aa1db70cd720d8461b04064a3cee4f0e4d04f01` pushed to `origin/main`;
+- Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`, documentation
+  commit `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`, and security remediation
+  commit `ae995ee47314ef36445cc42ec5dd8117731127a2` pushed to `origin/main`;
   remote refs matched local and no force-push was used.
-- GitHub Actions CI run `47477146077` completed successfully on `7aa1db7`:
-  backend (lint, migrations, tests, RLS) and frontend (lint, typecheck, build)
-  jobs both passed.
+- GitHub Actions CI run `47477146077` passed on `7aa1db7`; CI run
+  `47477387128` passed on `ae995ee`. Backend (lint, migrations, tests, RLS) and
+  frontend (lint, typecheck, build) jobs both succeeded.
+- Dependabot remediation: the initial push reported 11 alerts (6 high, 5
+  medium) in DRF `3.16.1` and pytest `8.4.2`; upgraded to DRF `3.18.3` and
+  pytest `9.2.0`, reran all gates, and open Dependabot alerts reached 0.
 
 ## Implemented, not yet verified
 
