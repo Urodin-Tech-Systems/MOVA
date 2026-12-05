@@ -1,6 +1,6 @@
 ﻿# MOVA Project Status
 
-**Stage:** Foundation 0.1 — implemented and verified locally; initial push in progress
+**Stage:** Foundation 0.1 — implemented, verified and pushed
 **Last updated:** 2026-12-05
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
@@ -40,6 +40,8 @@
 - GitHub Actions CI workflow authored for backend + frontend.
 - GitHub remote verified **private**, empty (`size: 0`) with default branch
   `main`; Git authentication verified via the stored credential.
+- Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4` pushed to
+  `origin/main`; remote refs matched local and no force-push was used.
 
 ## Implemented, not yet verified
 

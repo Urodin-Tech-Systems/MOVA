@@ -129,6 +129,9 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - GitHub API verification (stored credential) returned
   `Urodin-Tech-Systems/MOVA`, `private: true`, `visibility: private`,
   `size: 0`, `default_branch: main`.
+- Initial push: `git push -u origin main` created `origin/main` at
+  `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`; `git ls-remote origin` returned
+  the same SHA for `HEAD` and `refs/heads/main`.
 
 ### Security evidence
 
@@ -159,4 +162,8 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 ### Git
 
 - Git repository initialized on branch `main`.
-- Initial commit and first push to the verified private remote are in progress.
+- Initial commit: `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`
+  (`feat: establish MOVA Foundation 0.1`).
+- Pushed to `origin` (`https://github.com/Urodin-Tech-Systems/MOVA.git`);
+  `main` tracks `origin/main`.
+- No force-push was used; the remote was empty before the initial push.
