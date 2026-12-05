@@ -2,7 +2,7 @@
 # Usage: powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 <action>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("env", "db-up", "db-down", "db-provision", "migrate", "seed", "backend", "frontend", "test", "test-rls", "lint", "check")]
+    [ValidateSet("env", "db-up", "db-down", "db-provision", "migrate", "seed", "backend", "frontend", "test", "test-rls", "lint", "schema", "check")]
     [string]$Action = "env"
 )
 
@@ -62,9 +62,15 @@ switch ($Action) {
             if ($LASTEXITCODE -ne 0) { throw "frontend typecheck failed" }
         } finally { Pop-Location }
     }
+    "schema" {
+        $schemaFile = Join-Path $env:TEMP "mova-schema.yaml"
+        Invoke-Python @("apps/api/manage.py", "spectacular", "--validate", "--file", $schemaFile)
+    }
     "check" {
         & uv run python -m ruff check apps/api tests
         if ($LASTEXITCODE -ne 0) { throw "backend lint failed" }
+        $schemaFile = Join-Path $env:TEMP "mova-schema.yaml"
+        Invoke-Python @("apps/api/manage.py", "spectacular", "--validate", "--file", $schemaFile)
         Invoke-Python @("-m", "pytest", "-q")
         Push-Location "apps/web"
         try {

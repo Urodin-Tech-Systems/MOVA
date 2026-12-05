@@ -5,12 +5,24 @@ source of authorization decisions.
 """
 from __future__ import annotations
 
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-# Initial action registry. Expanded per domain in later phases.
+from platform_core.authorization.services import (
+    evaluate_authorization,
+)
+from platform_core.authorization.services import (
+    user_has_action as user_has_action,
+)
+from platform_core.tenants.context import tenant_context
+
 ACTION_TENANT_READ = "tenant.read"
 ACTION_SITE_READ = "organization.site.read"
 ACTION_SITE_CREATE = "organization.site.create"
+ACTION_ROLE_READ = "authorization.role.read"
+ACTION_ROLE_MANAGE = "authorization.role.manage"
+ACTION_ASSIGNMENT_READ = "authorization.assignment.read"
+ACTION_ASSIGNMENT_MANAGE = "authorization.assignment.manage"
 
 
 class HasTenantContext(BasePermission):
@@ -27,18 +39,26 @@ class HasActionPermission(BasePermission):
 
     def has_permission(self, request, view) -> bool:
         action = getattr(view, "required_action", None)
+        if callable(action):
+            action = action(request)
         if not action:
             return False
-        return user_has_action(request.user, action, getattr(request, "tenant", None))
 
+        tenant = getattr(request, "tenant", None)
+        organization = getattr(request, "organization", None)
+        if getattr(request, "organization_context_error", ""):
+            raise PermissionDenied("The organization selector is invalid for this user.")
 
-def user_has_action(user, action: str, tenant=None) -> bool:
-    """Deny by default.
+        if tenant is None:
+            return False
 
-    The full role/permission/scope engine is Phase 1. Until then only an
-    explicitly authorised platform superuser passes, and only through the
-    Django admin boundary, not ordinary API calls.
-    """
-    if user is None or not getattr(user, "is_authenticated", False):
-        return False
-    return False
+        with tenant_context(tenant.id, organization.id if organization else None):
+            decision = evaluate_authorization(
+                user=request.user,
+                permission_code=action,
+                tenant=tenant,
+                organization=organization,
+                membership=getattr(request, "tenant_membership", None),
+                organization_membership=getattr(request, "organization_membership", None),
+            )
+        return decision.allowed

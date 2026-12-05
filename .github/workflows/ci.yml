@@ -72,6 +72,9 @@ jobs:
       - name: Lint backend
         run: uv run python -m ruff check apps/api tests
 
+      - name: Validate OpenAPI schema
+        run: uv run python apps/api/manage.py spectacular --validate --file /tmp/mova-schema.yaml
+
       - name: Run unit and integration tests
         run: uv run python -m pytest tests/unit tests/integration -q
 

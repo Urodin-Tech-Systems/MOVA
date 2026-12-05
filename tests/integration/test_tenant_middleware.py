@@ -3,8 +3,13 @@ from __future__ import annotations
 import pytest
 
 from platform_core.audit.models import AuditEvent
+from platform_core.authorization.bootstrap import ensure_assignment, ensure_system_roles
 from platform_core.events.models import OutboxEvent
-from platform_core.identity.models import TenantMembership, User
+from platform_core.identity.models import (
+    OrganizationMembership,
+    TenantMembership,
+    User,
+)
 from platform_core.organizations.models import Organization, Site
 from platform_core.tenants.models import Tenant
 
@@ -23,8 +28,40 @@ def tenant_fixture(db):
     )
     user_a = User.objects.create_user(email="a@mova.local", password="test-pass")
     user_b = User.objects.create_user(email="b@mova.local", password="test-pass")
-    TenantMembership.objects.create(tenant=tenant_a, user=user_a, role="owner")
-    TenantMembership.objects.create(tenant=tenant_b, user=user_b, role="owner")
+    membership_a = TenantMembership.objects.create(
+        tenant=tenant_a, user=user_a, role="owner"
+    )
+    membership_b = TenantMembership.objects.create(
+        tenant=tenant_b, user=user_b, role="owner"
+    )
+    OrganizationMembership.objects.create(
+        tenant=tenant_a, organization=org_a, user=user_a, role="owner"
+    )
+    OrganizationMembership.objects.create(
+        tenant=tenant_b, organization=org_b, user=user_b, role="owner"
+    )
+    roles_a = ensure_system_roles(tenant_a)
+    roles_b = ensure_system_roles(tenant_b)
+    ensure_assignment(
+        tenant_a, membership_a, roles_a["owner"], scope_type="tenant"
+    )
+    ensure_assignment(
+        tenant_a,
+        membership_a,
+        roles_a["owner"],
+        scope_type="organization",
+        organization=org_a,
+    )
+    ensure_assignment(
+        tenant_b, membership_b, roles_b["owner"], scope_type="tenant"
+    )
+    ensure_assignment(
+        tenant_b,
+        membership_b,
+        roles_b["owner"],
+        scope_type="organization",
+        organization=org_b,
+    )
     return {
         "tenant_a": tenant_a,
         "tenant_b": tenant_b,
@@ -94,10 +131,11 @@ def test_post_rejects_organization_from_another_tenant(client, tenant_fixture):
             "code": "X-01",
         },
         content_type="application/json",
+        HTTP_X_ORGANIZATION_ID=str(tenant_fixture["org_b"].id),
     )
 
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "invalid_organization"
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_denied"
 
 
 def test_post_creates_site_audit_and_outbox_in_tenant(client, tenant_fixture):
@@ -111,6 +149,7 @@ def test_post_creates_site_audit_and_outbox_in_tenant(client, tenant_fixture):
             "code": "NEW-01",
         },
         content_type="application/json",
+        HTTP_X_ORGANIZATION_ID=str(tenant_fixture["org_a"].id),
     )
 
     assert response.status_code == 201
@@ -123,3 +162,53 @@ def test_post_creates_site_audit_and_outbox_in_tenant(client, tenant_fixture):
     assert OutboxEvent.objects.filter(
         tenant=tenant_fixture["tenant_a"], event_type="organization.site.created"
     ).exists()
+
+
+def test_malformed_organization_header_is_rejected(client, tenant_fixture):
+    client.force_login(tenant_fixture["user_a"])
+
+    response = client.get("/api/v1/sites", HTTP_X_ORGANIZATION_ID="not-a-uuid")
+
+    assert response.status_code == 403
+
+
+def test_multiple_organizations_require_explicit_selection(client, tenant_fixture):
+    other_org = Organization.objects.create(
+        tenant=tenant_fixture["tenant_a"], name="Org A2", code="A2"
+    )
+    OrganizationMembership.objects.create(
+        tenant=tenant_fixture["tenant_a"],
+        organization=other_org,
+        user=tenant_fixture["user_a"],
+        role="owner",
+    )
+    client.force_login(tenant_fixture["user_a"])
+
+    assert client.get("/api/v1/sites").status_code == 403
+    assert (
+        client.get(
+            "/api/v1/sites",
+            HTTP_X_ORGANIZATION_ID=str(tenant_fixture["org_a"].id),
+        ).status_code
+        == 200
+    )
+
+
+def test_superuser_status_does_not_bypass_api_authorization(client, tenant_fixture):
+    superuser = User.objects.create_superuser(
+        email="superuser@mova.local", password="test-pass"
+    )
+    TenantMembership.objects.create(
+        tenant=tenant_fixture["tenant_a"], user=superuser, role="owner"
+    )
+    OrganizationMembership.objects.create(
+        tenant=tenant_fixture["tenant_a"],
+        organization=tenant_fixture["org_a"],
+        user=superuser,
+        role="owner",
+    )
+    client.force_login(superuser)
+
+    response = client.get("/api/v1/sites")
+
+    assert response.status_code == 403

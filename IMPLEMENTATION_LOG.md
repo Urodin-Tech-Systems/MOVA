@@ -217,3 +217,59 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - `next dev` generated `apps/web/AGENTS.md` and rewrote the generated
   `apps/web/next-env.d.ts` dev import paths. The generated file was removed and
   ignored; `next-env.d.ts` was restored to its committed build version.
+
+---
+
+## 2026-12-05 — Phase 1, Increment 1.1
+
+### Implementation
+
+- Added session authentication endpoints: login, logout and session/CSRF. Login
+  and logout enforce CSRF; the session endpoint sets the CSRF cookie.
+- Added tenant and organization context resolution that accepts client
+  selectors only when they match active memberships; suspended tenants are
+  excluded and malformed selectors fail closed where required.
+- Added the deny-by-default authorization engine: permission registry, system
+  roles, tenant and organization access scopes, role permissions, role
+  assignments, delegations and explicit platform-admin assignments.
+- Added role, role-permission, role-assignment and permission-catalogue APIs.
+  Privilege escalation is blocked by requiring the actor to already hold every
+  permission being granted, including permissions added to an existing role.
+- Corrected organization-scoped role and assignment commands to establish the
+  matching organization database context, so PostgreSQL RLS permits the
+  operation. Organization-scoped role listing and assignment revocation also
+  use the explicit organization context.
+- Added RLS for `roles`, `access_scopes`, `role_permissions`,
+  `role_assignments` and `delegations`; `permissions` and
+  `platform_admin_assignments` are read-only for `mova_app`.
+- Updated the seed command to create system roles plus tenant and organization
+  assignments idempotently.
+- Added drf-spectacular OpenAPI annotations for every API view and enabled
+  schema validation in the aggregate check, the Linux check script and CI.
+
+### Verification
+
+- `uv run python -m ruff check apps/api tests`: all checks passed.
+- `uv run python apps/api/manage.py spectacular --validate --file <tmp>`:
+  schema generated with zero errors and zero warnings.
+- `uv run python -m pytest tests/unit tests/integration -q`: 42 passed.
+- `uv run python -m pytest -q`: 42 passed, 1 RLS module skipped by design.
+- `RUN_RLS_INTEGRATION=1 uv run python -m pytest tests/security -q -rs`:
+  13 passed against PostgreSQL as `mova_app`.
+- `uv run python apps/api/manage.py makemigrations --check --dry-run`:
+  no changes detected.
+- Clean-database verification: `migrate` applied all 30 migrations from an empty
+  PostgreSQL database, including `authorization.0001`–`0003`, `identity.0002`
+  and `tenants.0003`; the RLS suite then passed 13/13 on that database.
+- Seed idempotency: running `seed_development` twice left exactly 1 tenant,
+  1 organization, 1 site, 1 user, 1 tenant membership, 1 organization
+  membership, 3 system roles and 2 role assignments.
+- `scripts/powershell/mova.ps1 check`: `ruff`, schema validation, 42 tests,
+  frontend lint, typecheck and production build all passed.
+
+### Notes and limitations
+
+- Increment 1.1 was not deployed or released.
+- Subsequent Phase 1 increments were not started.
+- The clean-database check intentionally used a throwaway database and removed
+  it afterwards; the existing development data was not modified or deleted.

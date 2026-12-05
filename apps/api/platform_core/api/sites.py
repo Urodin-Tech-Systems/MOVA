@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 from django.db import transaction
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from platform_core.audit.service import record_audit_event
-from platform_core.authorization.permissions import HasTenantContext
+from platform_core.authorization.permissions import (
+    ACTION_SITE_CREATE,
+    ACTION_SITE_READ,
+    HasActionPermission,
+    HasTenantContext,
+)
 from platform_core.events.service import enqueue_event
-from platform_core.organizations.models import Organization, Site
+from platform_core.organizations.models import Site
 from platform_core.tenants.context import tenant_context
 
 
 class SiteSerializer(serializers.Serializer):
-    organization_id = serializers.UUIDField()
+    organization_id = serializers.UUIDField(required=False)
     name = serializers.CharField(max_length=255)
     code = serializers.CharField(max_length=64)
 
@@ -29,45 +35,74 @@ def serialize_site(site: Site) -> dict:
     }
 
 
+class SiteSchema(serializers.Serializer):
+    id = serializers.UUIDField()
+    organization_id = serializers.UUIDField()
+    name = serializers.CharField()
+    code = serializers.CharField()
+    status = serializers.CharField()
+
+
+class SiteListResponseSerializer(serializers.Serializer):
+    results = SiteSchema(many=True)
+
+
 class SiteListCreateView(APIView):
-    """Foundation probe endpoint proving tenant-scoped reads and writes.
+    """Tenant- and organization-scoped site endpoint."""
 
-    Application filtering and PostgreSQL RLS both constrain access to the
-    authenticated user's tenant.
-    """
+    permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
 
-    permission_classes = [IsAuthenticated, HasTenantContext]
+    def initial(self, request, *args, **kwargs):
+        self.required_action = (
+            ACTION_SITE_CREATE if request.method == "POST" else ACTION_SITE_READ
+        )
+        super().initial(request, *args, **kwargs)
 
+    @extend_schema(
+        tags=["organization"],
+        responses={200: SiteListResponseSerializer},
+        description="List sites in the active tenant and organization.",
+    )
     def get(self, request):
-        with tenant_context(request.tenant.id):
-            sites = Site.objects.filter(tenant_id=request.tenant.id).order_by("name")
+        with tenant_context(request.tenant.id, request.organization.id):
+            sites = Site.objects.filter(
+                tenant_id=request.tenant.id,
+                organization_id=request.organization.id,
+            ).order_by("name")
             results = [serialize_site(site) for site in sites]
         return Response({"results": results})
 
+    @extend_schema(
+        tags=["organization"],
+        request=SiteSerializer,
+        responses={201: SiteSchema},
+        description="Create a site in the active organization.",
+    )
     def post(self, request):
         serializer = SiteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        requested_organization = data.get("organization_id")
 
-        with tenant_context(request.tenant.id):
-            organization = Organization.objects.filter(
-                id=data["organization_id"], tenant_id=request.tenant.id
-            ).first()
-            if organization is None:
-                return Response(
-                    {
-                        "error": {
-                            "code": "invalid_organization",
-                            "message": "Organization does not belong to the active tenant.",
-                        }
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        if (
+            requested_organization is not None
+            and requested_organization != request.organization.id
+        ):
+            return Response(
+                {
+                    "error": {
+                        "code": "invalid_organization",
+                        "message": "Site must be created in the active organization.",
+                    }
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
+        with tenant_context(request.tenant.id, request.organization.id):
             with transaction.atomic():
                 site = Site.objects.create(
                     tenant_id=request.tenant.id,
-                    organization=organization,
+                    organization=request.organization,
                     name=data["name"],
                     code=data["code"],
                 )

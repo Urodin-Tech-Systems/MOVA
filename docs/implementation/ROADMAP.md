@@ -5,7 +5,7 @@ Derived from Architecture v2.0 §27. Only the current phase is approved for impl
 | Phase | Scope | Exit condition | Status |
 |---|---|---|---|
 | 0 — Engineering foundation | Repo, CI, environment, coding standards, Next/Django skeleton, PostgreSQL, tenant context, migrations, observability, ADRs, security baseline | Fresh environment reproducible; CI and tenant-isolation foundation proven | **VERIFIED LOCALLY (Foundation 0.1); CI pending first remote run** |
-| 1 — Platform core | Tenant/org hierarchy, identity, permissions/scopes, org CMS, audit, documents, forms, workflow, notifications, entitlements | Customer configures organization, roles, policies, forms and approvals without code changes | Planned |
+| 1 — Platform core | Tenant/org hierarchy, identity, permissions/scopes, org CMS, audit, documents, forms, workflow, notifications, entitlements | Customer configures organization, roles, policies, forms and approvals without code changes | **IN PROGRESS — Increment 1.1 verified locally** (identity, context, authorization, roles) |
 | 2 — Operational execution | Requests, finance request/commitment, procurement, suppliers, receipts, inventory, budget controls, cash/payment records | Procurement-to-stock and request lifecycles work | Planned |
 | 3 — Finance integrity | Double-entry GL, AP/AR, advances, liquidation, refunds, reconciliation, close | Balanced, traceable financial outcomes | Planned |
 | 4 — Enterprise resources | Assets, maintenance, workforce, travel, fleet, logistics, contracts, projects/grants | Cross-domain accountability and project/funder reporting | Planned |

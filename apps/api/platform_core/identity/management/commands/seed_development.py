@@ -11,6 +11,12 @@ import os
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from platform_core.authorization.bootstrap import (
+    ensure_assignment,
+    ensure_system_roles,
+    role_for_code,
+)
+from platform_core.authorization.registry import normalize_legacy_role
 from platform_core.identity.models import OrganizationMembership, TenantMembership, User
 from platform_core.organizations.models import Organization, Site
 from platform_core.tenants.models import Tenant
@@ -37,11 +43,31 @@ class Command(BaseCommand):
         if created:
             user.set_password(password)
             user.save(using=db)
-        TenantMembership.objects.using(db).get_or_create(
+        tenant_membership, _ = TenantMembership.objects.using(db).get_or_create(
             tenant=tenant, user=user, defaults={"role": "owner"}
         )
-        OrganizationMembership.objects.using(db).get_or_create(
+        org_membership, _ = OrganizationMembership.objects.using(db).get_or_create(
             tenant=tenant, organization=organization, user=user, defaults={"role": "owner"}
+        )
+        ensure_system_roles(tenant, using=db)
+        ensure_assignment(
+            tenant,
+            tenant_membership,
+            role_for_code(
+                tenant, normalize_legacy_role(tenant_membership.role), using=db
+            ),
+            scope_type="tenant",
+            source="seed",
+            using=db,
+        )
+        ensure_assignment(
+            tenant,
+            tenant_membership,
+            role_for_code(tenant, normalize_legacy_role(org_membership.role), using=db),
+            scope_type="organization",
+            organization=organization,
+            source="seed",
+            using=db,
         )
         Site.objects.using(db).get_or_create(
             tenant=tenant,
