@@ -23,6 +23,7 @@ dist/
 build/
 .turbo/
 *.tsbuildinfo
+apps/web/AGENTS.md
 
 # Test output
 playwright-report/

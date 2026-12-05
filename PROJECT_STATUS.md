@@ -38,8 +38,9 @@
 - HTTP smoke test: API `/health/live` and `/health/ready` returned 200; the
   production frontend build returned 200 and rendered the live API status.
 - GitHub Actions CI workflow authored for backend + frontend.
-- GitHub remote verified **private**, empty (`size: 0`) with default branch
-  `main`; Git authentication verified via the stored credential.
+- GitHub remote verified **private** with default branch `main`; it was empty
+  (`size: 0`) before the initial push, and Git authentication is available via
+  the stored credential. The Markdown architecture is the authoritative source.
 - Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`, documentation
   commit `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`, and security remediation
   commit `ae995ee47314ef36445cc42ec5dd8117731127a2` pushed to `origin/main`;
@@ -68,10 +69,7 @@
 1. **GitHub CLI:** `gh` is not authenticated. Git push authentication works via
    the stored credential manager; install/authenticate `gh` for PR and workflow
    operations.
-2. **Source documents:** the Architecture `.docx` and the UTS Product Portfolio
-   PDF are absent from the workspace; the Markdown architecture is the working
-   authority.
-3. **WSL Docker:** Docker Desktop WSL integration is not enabled for Ubuntu;
+2. **WSL Docker:** Docker Desktop WSL integration is not enabled for Ubuntu;
    Docker is used from PowerShell instead.
 
 ## Next approved action

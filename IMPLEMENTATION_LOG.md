@@ -164,8 +164,6 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 
 - `gh` is not authenticated; Git push authentication works through the stored
   credential manager.
-- GitHub Actions CI has not executed yet; the first run follows the initial push.
-- Architecture `.docx` and portfolio PDF absent.
 - Docker Desktop WSL integration disabled for Ubuntu.
 - PostgreSQL is exposed on host port 5433 because 5432 is used by UTS OpsPilot.
 - Console-script shims (`pytest.exe`, `ruff.exe`) are blocked by Windows
@@ -187,3 +185,35 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - No force-push was used; the remote was empty before the initial push.
 - First CI run was cancelled by the workflow concurrency group when the
   documentation commit followed; the run for `7aa1db7` succeeded.
+
+---
+
+## 2026-12-05 — Foundation 0.1 closure
+
+### Verification
+
+- `scripts/powershell/mova.ps1 check`: `ruff` passed; 12 unit/integration tests
+  passed, 1 RLS module skipped by design; frontend lint, typecheck and build
+  passed. `scripts/powershell/mova.ps1 test-rls`: 7 PostgreSQL RLS tests passed.
+- Live E2E smoke test: API `/api/v1/health/live` returned 200
+  `{"status":"ok","service":"mova-api"}` and `/api/v1/health/ready` returned 200
+  `{"status":"ready"}`. The frontend on port 3100 returned 200 and rendered
+  `Online`, `Foundation 0.1` and `http://127.0.0.1:8000`.
+- E2E communication proof: stopping the API changed the same frontend page to
+  `Unreachable`; restarting the API changed it back to `Online`.
+- `manage.py check`: no issues. `migrate --check` reported no unapplied
+  migrations. `showmigrations --plan` showed all 25 migrations applied.
+- PostgreSQL data: 1 tenant (`Demo Tenant`), 1 organization (`Head Office`), 1
+  site (`Head Office Site`), 1 user (`admin@mova.local`), 1 tenant membership,
+  1 organization membership, 0 audit events and 0 outbox events. The seed
+  command completed idempotently.
+- Git audit: 103 tracked files; `.env` ignored; only `.env.example` files are
+  tracked. Five local secret values were checked against tracked files with no
+  matches; no private-key or token patterns were found.
+- GitHub API: `Urodin-Tech-Systems/MOVA`, `private: true`,
+  `visibility: private`, `default_branch: main`. `git ls-remote` and
+  `git fetch` succeeded. Before the closure commit, remote and local `main`
+  both pointed to `f33fc47` with zero divergence and five expected commits.
+- `next dev` generated `apps/web/AGENTS.md` and rewrote the generated
+  `apps/web/next-env.d.ts` dev import paths. The generated file was removed and
+  ignored; `next-env.d.ts` was restored to its committed build version.
