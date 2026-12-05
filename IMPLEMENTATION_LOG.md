@@ -132,6 +132,10 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - Initial push: `git push -u origin main` created `origin/main` at
   `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`; `git ls-remote origin` returned
   the same SHA for `HEAD` and `refs/heads/main`.
+- GitHub Actions CI run `47477146077` completed with `conclusion: success` on
+  `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`. Both jobs passed:
+  `Backend (lint, migrations, tests, RLS)` and
+  `Frontend (lint, typecheck, build)`.
 
 ### Security evidence
 
@@ -164,6 +168,10 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - Git repository initialized on branch `main`.
 - Initial commit: `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`
   (`feat: establish MOVA Foundation 0.1`).
+- Documentation commit: `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`
+  (`docs: record Foundation 0.1 initial push`).
 - Pushed to `origin` (`https://github.com/Urodin-Tech-Systems/MOVA.git`);
   `main` tracks `origin/main`.
 - No force-push was used; the remote was empty before the initial push.
+- First CI run was cancelled by the workflow concurrency group when the
+  documentation commit followed; the run for `7aa1db7` succeeded.

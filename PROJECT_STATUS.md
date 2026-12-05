@@ -40,13 +40,15 @@
 - GitHub Actions CI workflow authored for backend + frontend.
 - GitHub remote verified **private**, empty (`size: 0`) with default branch
   `main`; Git authentication verified via the stored credential.
-- Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4` pushed to
-  `origin/main`; remote refs matched local and no force-push was used.
+- Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4` and documentation
+  commit `7aa1db70cd720d8461b04064a3cee4f0e4d04f01` pushed to `origin/main`;
+  remote refs matched local and no force-push was used.
+- GitHub Actions CI run `47477146077` completed successfully on `7aa1db7`:
+  backend (lint, migrations, tests, RLS) and frontend (lint, typecheck, build)
+  jobs both passed.
 
 ## Implemented, not yet verified
 
-- GitHub Actions CI has not executed yet; the first run follows the initial
-  push.
 - Production settings (`config.settings.prod`) pass system checks but were not
   deployed or exercised.
 - Container images for API/web and production deployment configuration remain
