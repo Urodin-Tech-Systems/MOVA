@@ -273,3 +273,113 @@ uv run python apps/api/manage.py check --settings=config.settings.prod
 - Subsequent Phase 1 increments were not started.
 - The clean-database check intentionally used a throwaway database and removed
   it afterwards; the existing development data was not modified or deleted.
+
+---
+
+## 2026-12-11 — Baseline re-verification and documentation corrections
+
+### Decisions recorded
+
+- Repository visibility: MOVA is **intentionally public** (owner decision,
+  2026-12-11). Earlier entries recording `private: true` were accurate when
+  made and are not rewritten; current status is maintained in
+  `PROJECT_STATUS.md`. A fresh scan found no secrets in tracked files.
+- `apps/web/next-env.d.ts` is preserved exactly as found (modified generated
+  file); it was not restored, overwritten or untracked.
+- Architecture v2.0 remains authoritative; no architectural redesign.
+
+### Verification executed (2026-12-11)
+
+- `manage.py check`: no issues. `makemigrations --check --dry-run`: no
+  changes detected. `migrate --check` (migrator settings): all migrations
+  applied on the local PostgreSQL volume.
+- `ruff check apps/api tests`: all checks passed.
+- `pytest tests/unit tests/integration -q`: 42 passed.
+- `pytest tests/security -q` with `RUN_RLS_INTEGRATION=1`: 13 passed against
+  PostgreSQL 16 as `mova_app` (local `mova-db-1` container started via
+  Compose for this check).
+- `spectacular --validate`: passed with zero errors/warnings.
+- Frontend `npm run lint` and `npm run typecheck`: passed. Production build
+  was not re-run locally (it rewrites generated files); build remains covered
+  by remote CI.
+- Remote CI verified via GitHub API: run `47543533405` (CI) succeeded on
+  `7318053`; runs `47543537129` and `48066514470` (dependency graph updates)
+  also succeeded on the same SHA. `git ls-remote` confirmed
+  `origin/main` == local HEAD.
+
+### Documentation corrections (no code changes)
+
+- `PROJECT_STATUS.md`: Increment 1.1 recorded as verified in remote CI;
+  current public-visibility decision recorded; WSL Docker blocker replaced
+  with the verified PowerShell Docker note; next action updated.
+- `docs/implementation/ROADMAP.md`: Phase 0 and Phase 1 statuses corrected
+  (remote CI green; Increment 1.2 planned, pending approval).
+- `README.md`: repository stage corrected from Foundation 0.1 to Phase 1,
+  Increment 1.1.
+
+### Limitations
+
+- No application feature work, migrations, commits or pushes were made.
+  Increment 1.2 was investigated and planned only; its engineering plan and
+  ADR-014/ADR-018 proposals require owner review before BUILD.
+
+---
+
+## 2026-12-11 — Phase 1 Increment 1.2 Slice A (auth proxy/frontend)
+
+Branch: `feature/1.2a-auth-proxy` (not committed, per owner instruction).
+The pre-existing `apps/web/next-env.d.ts` modification is preserved.
+
+### Implemented
+
+- Next.js same-origin rewrite: `/api/v1/*` proxied server-side to
+  `MOVA_API_BASE_URL` (server-only env, default `http://127.0.0.1:8000`).
+- Django `CSRF_TRUSTED_ORIGINS` from `DJANGO_CSRF_TRUSTED_ORIGINS` env
+  (`.env.example`: local web origins). Without it Django rejects proxied
+  browser requests whose Origin names the web origin.
+- Login page (`app/login`), browser auth client (`lib/auth-client.ts`:
+  session bootstrap, CSRF header from the `csrftoken` cookie, same-origin
+  credentials, no token storage), auth bar with sign-in/sign-out and
+  session bootstrap on the home page.
+- Tests: `tests/integration/test_csrf_trusted_origins.py` (trusted origin
+  accepted with token, untrusted rejected, trusted origin still requires
+  token). Smoke procedure: `scripts/powershell/smoke-auth-proxy.ps1`,
+  documented in `docs/operations/COMMANDS.md`.
+
+### Verification executed
+
+- `manage.py check`: no issues. `ruff`: all checks passed.
+- `pytest tests/unit tests/integration -q`: **45 passed** (42 existing + 3 new).
+- Frontend `lint`, `typecheck`, `build`: exit 0 (routes `/`, `/login`).
+- Eight-step smoke test through `http://127.0.0.1:3000` only: **8/8 PASS**
+  (anon session/CSRF cookie; no-token login 403; token login 200 + session
+  cookie via proxy; authenticated context; site create via proxy 201;
+  no-token create 403; foreign org selector 403; logout 204 + session gone).
+
+### Security decisions / verified facts
+
+- Session cookie: HttpOnly, SameSite=Lax, DB-backed. Verified effective
+  settings: `SESSION_COOKIE_AGE=1209600`, `SESSION_SAVE_EVERY_REQUEST=False`
+  — expiry is set when the session is created/modified (login), **not**
+  refreshed on every request; do not assume sliding renewal. Logout flushes
+  the server-side session. `csrftoken` cookie is JS-readable by design and
+  carries the CSRF header value; no credentials/tokens in client storage.
+- CORS remains unsupported for direct cross-origin browser calls by design;
+  the supported topology is the same-origin proxy proven above.
+
+### Safeguards recorded for later slices (owner conditions)
+
+1. Slice D (departments): hierarchy mutations need a concurrency-safe
+   locking strategy proven by opposing concurrent reparenting tests —
+   locking only the two endpoint rows is not assumed sufficient.
+2. Slice D: review the cycle trigger for inserts, updates and recursive
+   traversal; no arbitrary depth cap without architectural justification.
+3. Slices C/D: permission migrations must preserve custom role assignments,
+   be idempotent, respect tenant boundaries, and document rollback.
+4. Session expiry: rely on the verified settings above, not assumed
+   sliding behaviour; revisit if `SESSION_SAVE_EVERY_REQUEST` changes.
+
+### Limitations
+
+- Slice A only: no authenticated shell (Slice B), organization profile,
+  departments or sites UI yet. Not committed or pushed.

@@ -49,6 +49,28 @@ Run from `apps/web` or use `--prefix apps/web`:
 | `npm run build` | Production build |
 | `npm run start` | Start production build |
 
+## Slice A authentication/proxy smoke test
+
+The browser talks only to the Next.js web origin; `/api/v1/*` is proxied
+server-side (see `apps/web/next.config.ts`). Django requires the web origin
+in `DJANGO_CSRF_TRUSTED_ORIGINS` (local `.env`; see `.env.example`).
+
+Prerequisites: PostgreSQL running and seeded, API on `127.0.0.1:8000`, web
+production server (`npm run build`, then `npm run start -- -p 3000 -H 127.0.0.1`)
+on `127.0.0.1:3000`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/powershell/smoke-auth-proxy.ps1
+```
+
+The script exercises eight steps through the web origin only and exits
+non-zero on any failure: (1) anonymous session + CSRF cookie, (2) login
+without CSRF token rejected, (3) login with token sets the session cookie,
+(4) authenticated session/context, (5) state-changing request through the
+proxy, (6) same request without token rejected, (7) foreign organization
+selector denied, (8) logout invalidates the session. Credentials are read
+from `.env` (`MOVA_DEV_ADMIN_*`) and never printed.
+
 ## Aggregate checks
 
 | Command | Purpose |

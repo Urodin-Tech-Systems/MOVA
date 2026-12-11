@@ -1,4 +1,5 @@
 import { fetchApiHealth, getApiBaseUrl } from "@/lib/api";
+import AuthBar from "@/components/auth-bar";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,9 @@ export default async function HomePage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-10 px-6 py-16">
       <header className="space-y-4">
+        <div className="flex items-center justify-end">
+          <AuthBar />
+        </div>
         <p className="text-sm font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
           Urodin Tech Systems
         </p>
