@@ -43,6 +43,11 @@ def parse_database_url(url: str) -> dict:
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "insecure-development-only-key")
 DEBUG = env_bool("APP_DEBUG", False)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Origins allowed to make state-changing browser requests (Slice A: the
+# Next.js web origin, which proxies /api/v1 same-origin). Django rejects
+# unsafe requests whose Origin/Referer host is not trusted, independently of
+# the CSRF token check. Production must list the deployed web origin(s).
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "")
 
 INSTALLED_APPS = [
     "django.contrib.admin",

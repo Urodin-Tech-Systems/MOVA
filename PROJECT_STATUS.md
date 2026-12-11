@@ -1,7 +1,7 @@
 ﻿# MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.1 — implemented and verified locally
-**Last updated:** 2026-12-05
+**Stage:** Phase 1, Increment 1.1 — implemented and verified locally and in remote CI
+**Last updated:** 2026-12-11
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
 ## Status legend
@@ -38,9 +38,11 @@
 - HTTP smoke test: API `/health/live` and `/health/ready` returned 200; the
   production frontend build returned 200 and rendered the live API status.
 - GitHub Actions CI workflow authored for backend + frontend.
-- GitHub remote verified **private** with default branch `main`; it was empty
-  (`size: 0`) before the initial push, and Git authentication is available via
-  the stored credential. The Markdown architecture is the authoritative source.
+- GitHub remote `Urodin-Tech-Systems/MOVA` with default branch `main`; it was
+  empty (`size: 0`) before the initial push, and Git authentication is available
+  via the stored credential. The Markdown architecture is the authoritative
+  source. Repository visibility is currently **public by owner decision**
+  (confirmed 2026-12-11; see IMPLEMENTATION_LOG.md). No secrets are tracked.
 - Initial commit `c6e6bd2f42441111d5717e9c0392401b2af4f2f4`, documentation
   commit `7aa1db70cd720d8461b04064a3cee4f0e4d04f01`, and security remediation
   commit `ae995ee47314ef36445cc42ec5dd8117731127a2` pushed to `origin/main`;
@@ -48,11 +50,17 @@
 - GitHub Actions CI run `47477146077` passed on `7aa1db7`; CI run
   `47477387128` passed on `ae995ee`. Backend (lint, migrations, tests, RLS) and
   frontend (lint, typecheck, build) jobs both succeeded.
+- GitHub Actions CI run `47543533405` passed on Increment 1.1 HEAD `7318053`
+  (2026-12-05); dependency-graph update runs `47543537129` (2026-12-05) and
+  `48066514470` (2026-12-08) also completed successfully on the same SHA.
+  Baseline re-verified locally on 2026-12-11: Django check, migration-drift
+  check, `ruff`, 42 unit/integration tests, 13 PostgreSQL RLS tests, OpenAPI
+  schema validation, frontend lint and typecheck all passed.
 - Dependabot remediation: the initial push reported 11 alerts (6 high, 5
   medium) in DRF `3.16.1` and pytest `8.4.2`; upgraded to DRF `3.18.3` and
   pytest `9.2.0`, reran all gates, and open Dependabot alerts reached 0.
 
-## Phase 1, Increment 1.1 — implemented and verified locally
+## Phase 1, Increment 1.1 — implemented and verified locally and in remote CI
 
 - Session authentication: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`
   and `GET /api/v1/auth/session`; CSRF is required for login and logout and the
@@ -100,11 +108,17 @@
 
 1. **GitHub CLI:** `gh` is not authenticated. Git push authentication works via
    the stored credential manager; install/authenticate `gh` for PR and workflow
-   operations.
-2. **WSL Docker:** Docker Desktop WSL integration is not enabled for Ubuntu;
-   Docker is used from PowerShell instead.
+   operations. Read-only GitHub API checks are available while the repository
+   is public.
+
+Resolved environment note: Docker Desktop WSL integration for Ubuntu remains
+disabled, but Docker from PowerShell is verified working (Compose PostgreSQL
+started and used for the 2026-12-11 RLS re-verification). This is no longer a
+blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Review and accept Increment 1.1 locally, then define and approve the next
-Phase 1 increment. No subsequent increment has been started.
+Increment 1.1 is accepted as the verified baseline (`7318053`). The
+Increment 1.2 engineering plan (frontend session/CSRF integration and
+organization administration foundations) has been presented for review.
+No Increment 1.2 feature implementation has been started pending approval.

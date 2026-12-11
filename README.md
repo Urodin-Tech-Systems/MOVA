@@ -3,7 +3,10 @@
 
 MOVA is an enterprise operations, resource-control and management platform developed by Urodin Tech Systems (UTS). It connects organizational decisions, commitments, physical resources, money, people, evidence and outcomes through configurable, integrated business processes.
 
-This repository is at **Foundation 0.1** (engineering foundation). It contains the platform skeleton, tenant-isolation foundation and quality gates; business domains are not implemented yet.
+This repository is at **Phase 1, Increment 1.1** (platform core: identity,
+tenant context and authorization), verified locally and in remote CI on
+commit `7318053`. It contains the platform skeleton, tenant-isolation
+foundation and quality gates; business domains are not implemented yet.
 
 ## Authoritative Architecture
 
