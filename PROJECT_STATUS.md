@@ -1,7 +1,9 @@
 ﻿# MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.1 — implemented and verified locally and in remote CI
-**Last updated:** 2026-12-11
+**Stage:** Phase 1, Increment 1.2 Slice A merged (PR #1, `0d54cf6`); CI-1
+project-wide CI foundation implemented on `chore/ci-foundation` (`35daa84`),
+locally verified, awaiting PR creation and remote CI verification
+**Last updated:** 2026-12-12
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
 ## Status legend
@@ -18,6 +20,17 @@
 - Backend dependency environment via uv (Django 5.2.20, DRF 3.18.3,
   psycopg 3.3.9, pytest 9.2.0, pytest-django 4.14.0, ruff 0.17.6).
 - Django system check: no issues.
+- CI-1 (branch `chore/ci-foundation`, commit `35daa84b3f7b3209f3e9317052de7c3e71505149`):
+  Django `check` and `makemigrations --check --dry-run` added to CI with
+  stable Backend/Frontend job names preserved; PostgreSQL 16 RLS tests remain
+  mandatory; OpenAPI schema artifact (30-day retention), report-only coverage
+  artifact (30-day, no blocking threshold), and Next.js build artifact (7-day)
+  uploaded; advisory security workflow (pip-audit, npm audit, Gitleaks) on PRs
+  and weekly schedule; weekly uv/npm Dependabot with minor/patch grouping; all
+  actions pinned to immutable SHAs; local PowerShell/Bash checks aligned.
+  Local verification: Django check, migration consistency, Ruff, OpenAPI
+  validation, 45 unit/integration tests, 13 PostgreSQL RLS tests, frontend
+  lint, typecheck, and production build all passed. Remote CI pending PR.
 - Initial migrations for tenants, organizations, identity, audit and events.
 - PostgreSQL 16 integration through Docker Compose.
 - Separate `mova_migrator` (schema owner) and `mova_app` (runtime,
@@ -118,7 +131,8 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Increment 1.1 is accepted as the verified baseline (`7318053`). The
-Increment 1.2 engineering plan (frontend session/CSRF integration and
-organization administration foundations) has been presented for review.
-No Increment 1.2 feature implementation has been started pending approval.
+Create the CI-1 pull request manually (GitHub API/`gh` access unavailable in
+this workspace): compare `main...chore/ci-foundation`. After remote CI passes,
+merge CI-1 under standing authorization, then begin Increment 1.2 Slice B
+(authenticated application shell) on `feature/1.2b-app-shell`. Slice A is
+merged on `main` at `0d54cf6` (PR #1).
