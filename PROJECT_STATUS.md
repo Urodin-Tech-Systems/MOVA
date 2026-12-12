@@ -1,8 +1,8 @@
 ﻿# MOVA Project Status
 
 **Stage:** Phase 1, Increment 1.2 Slice A merged (PR #1, `0d54cf6`); CI-1
-project-wide CI foundation implemented on `chore/ci-foundation` (`35daa84`),
-locally verified, awaiting PR creation and remote CI verification
+merged (PR #2, merge commit `96e27ef`); post-merge CI fixes on
+`chore/ci-foundation` pending a follow-up PR; Slice B not yet started
 **Last updated:** 2026-12-12
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
@@ -131,8 +131,6 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Create the CI-1 pull request manually (GitHub API/`gh` access unavailable in
-this workspace): compare `main...chore/ci-foundation`. After remote CI passes,
-merge CI-1 under standing authorization, then begin Increment 1.2 Slice B
-(authenticated application shell) on `feature/1.2b-app-shell`. Slice A is
-merged on `main` at `0d54cf6` (PR #1).
+Merge the CI-1 follow-up fix PR (Gitleaks action replaced by checksum-verified
+pinned binary; Next.js artifact hidden-files fix), then begin Increment 1.2
+Slice B (authenticated application shell) on `feature/1.2b-app-shell`.
