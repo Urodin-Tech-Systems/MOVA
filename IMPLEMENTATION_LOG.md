@@ -459,3 +459,29 @@ Commit: `35daa84b3f7b3209f3e9317052de7c3e71505149`
   `https://github.com/Urodin-Tech-Systems/MOVA/compare/main...chore/ci-foundation?expand=1`
 - Do not claim CI-1 complete until the PR's remote CI passes and it merges.
   Slice B has not started.
+
+### PR #2 verification and post-merge fixes (2026-12-12)
+
+- Owner created PR #2 manually (`ci: establish project-wide CI foundation`,
+  base `main` at `0d54cf6`, head `chore/ci-foundation` at `42b3832`) and merged
+  it; merge commit `96e27efbddc50005de3ce2ce86bbe0a51ecadf25` is on
+  `origin/main`. PR diff: 2 commits, 9 files, +261/−13.
+- Remote CI run `48954150930` on `42b3832`: **success** — Backend and Frontend
+  jobs both succeeded. Artifacts verified downloadable: `openapi-schema`
+  and `coverage-report` (both not expired).
+- Advisory security run `48954150987`: workflow conclusion **success**;
+  Dependency audit job passed all steps; Secret scan step failed at job
+  level but `continue-on-error` kept the workflow advisory (not a merge
+  blocker). Local Gitleaks v8.30.1 scan of the full history (17 commits):
+  **no leaks found** — the remote step failure was the gitleaks-action
+  licensing/activation failure for organization-owned repositories, not a
+  secret finding.
+- Defect found: `nextjs-build` artifact was not uploaded (`total_count: 2`
+  on the run) although its upload step reported success — upload-artifact v4
+  excludes hidden paths by default and `.next` is hidden.
+- Fixes applied on `chore/ci-foundation` (follow-up PR required):
+  security workflow now installs Gitleaks v8.30.1 binary with pinned SHA256
+  `551f6fc8…` verification and runs `gitleaks detect --redact` directly;
+  frontend artifact upload sets `include-hidden-files: true`. YAML re-parsed
+  OK. Local `main` updated to `96e27ef`; `apps/web/next-env.d.ts` remains
+  unstaged/uncommitted with its recovered pre-existing modification.
