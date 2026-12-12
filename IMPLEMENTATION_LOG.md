@@ -383,3 +383,79 @@ The pre-existing `apps/web/next-env.d.ts` modification is preserved.
 
 - Slice A only: no authenticated shell (Slice B), organization profile,
   departments or sites UI yet. Not committed or pushed.
+
+---
+
+## 2026-12-12 — Increment 1.2 Slice A merged; CI-1 CI foundation
+
+### Slice A merge (verified)
+
+- PR #1 (`feature/1.2a-auth-proxy`, commit `9aafc9a`) merged into `main`;
+  merge commit `0d54cf6`. Local `main` updated to `0d54cf6`.
+  `apps/web/next-env.d.ts` was not committed in PR #1.
+
+### CI-1 implemented on `chore/ci-foundation`
+
+Commit: `35daa84b3f7b3209f3e9317052de7c3e71505149`
+(`ci: project-wide CI foundation (CI-1)`), 6 files, +164/−6.
+
+- `.github/workflows/ci.yml`: preserves push (`**`) and pull-request
+  triggers and stable job names `Backend (lint, migrations, tests, RLS)` and
+  `Frontend (lint, typecheck, build)`; adds Django `check`
+  (`config.settings.test`) and `makemigrations --check --dry-run`
+  (`config.settings.migrate`) steps; uploads OpenAPI schema artifact
+  (30-day), report-only coverage artifact (30-day, no blocking threshold),
+  and Next.js build artifact (7-day); concurrency group now includes the
+  workflow name. PostgreSQL 16 service, mandatory RLS tests, lint,
+  typecheck, and build unchanged in effect.
+- `.github/workflows/security.yml` (new, advisory): pull-request and weekly
+  Monday 06:00 UTC triggers; `pip-audit` over `uv export --extra dev`
+  requirements, `npm audit --audit-level=high`, and Gitleaks secret scan;
+  jobs use `continue-on-error` so findings are advisory, not merge blockers.
+- `.github/dependabot.yml` (new): weekly `uv` (`directory: "/"`) and `npm`
+  (`/apps/web`) updates, minor/patch grouped, limit 5 open PRs each;
+  security updates use Dependabot defaults for supported ecosystems.
+- All actions pinned to immutable SHAs verified via the GitHub API:
+  checkout `11bd719…` (v4.2.2), setup-uv `4959332…` (v6.6.0),
+  setup-node `49933ea…` (v4.4.0), upload-artifact `ea165f8…` (v4.6.2),
+  gitleaks-action `ff98106…` (v2.3.9). Readable version comments retained.
+- `scripts/bash/check.sh` and `scripts/powershell/mova.ps1` (`check` action):
+  added the same Django system and migration consistency checks; all
+  existing steps preserved. Bash syntax checked with `bash -n`; PowerShell
+  parsed with the PowerShell AST parser — both OK.
+- `CHANGELOG.md` (new): Keep a Changelog structure, `[Unreleased]` notes
+  CI-1 and Slice A; no release tag created (candidate `v0.2.0` after 1.2).
+
+### Verification executed (2026-12-12, local)
+
+- YAML parse: `ci.yml`, `security.yml`, `dependabot.yml` — OK.
+- `manage.py check --settings=config.settings.test`: no issues.
+- `makemigrations --check --dry-run` (migrate settings): no changes.
+- `ruff check apps/api tests`: all checks passed.
+- `spectacular --validate`: exit 0.
+- `pytest tests/unit tests/integration -q --cov...`: **45 passed**;
+  coverage 85% total, `coverage.xml` generated (gitignored, not committed).
+- `RUN_RLS_INTEGRATION=1 pytest tests/security -q -rs`: **13 passed**
+  against local PostgreSQL 16 (Compose `mova-db-1`).
+- Frontend `lint`, `typecheck`, production `build`: exit 0 (routes `/`,
+  `/_not-found`, `/login`).
+
+### Protected file recovery
+
+- The production build regenerated `apps/web/next-env.d.ts` to its committed
+  build form (hash `1862AC4B…`), replacing the pre-existing dev-path
+  modification. The pre-build backup (`%TEMP%\mova-next-env-backup.d.ts`,
+  hash `0F706298…`) was copied back byte-for-byte; hashes match. The file
+  remains unstaged and uncommitted on `chore/ci-foundation`.
+
+### Limitations / pending
+
+- Branch pushed to `origin/chore/ci-foundation` (tracking verified locally);
+  an `ls-remote` re-check failed with a network connection error and was
+  not retried repeatedly.
+- GitHub `gh`/API access is unavailable in this workspace (invalid stored
+  token / connection forbidden), so the PR was **not** created by the agent
+  and no remote CI run has been verified yet. Manual PR creation required:
+  `https://github.com/Urodin-Tech-Systems/MOVA/compare/main...chore/ci-foundation?expand=1`
+- Do not claim CI-1 complete until the PR's remote CI passes and it merges.
+  Slice B has not started.
