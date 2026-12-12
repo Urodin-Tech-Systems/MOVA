@@ -71,6 +71,8 @@ switch ($Action) {
         if ($LASTEXITCODE -ne 0) { throw "backend lint failed" }
         $schemaFile = Join-Path $env:TEMP "mova-schema.yaml"
         Invoke-Python @("apps/api/manage.py", "spectacular", "--validate", "--file", $schemaFile)
+        Invoke-Python @("apps/api/manage.py", "check", "--settings=config.settings.test")
+        Invoke-Python @("apps/api/manage.py", "makemigrations", "--check", "--dry-run", "--settings=config.settings.migrate")
         Invoke-Python @("-m", "pytest", "-q")
         Push-Location "apps/web"
         try {
