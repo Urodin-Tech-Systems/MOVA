@@ -18,11 +18,10 @@ are planned phases rather than finished features.
 
 ## Current status
 
-The repository is at **Phase 1, Increment 1.2 Slice C** (branch
-`feature/slice-c-organization-profile`, based on `main` at `965ab7a`).
-Slice C is implemented and tested locally; its pull request, CI run and
-merge are still pending at the time of writing, so this README does not
-describe it as released.
+The repository is at **Phase 1, Increment 1.2 Slice C** (merged to
+`main` via PR #13, merge commit `0708b1b`, 2026-12-13; implementation
+commit `73a9e03`). Slice C passed all required remote CI checks before
+merge. It is merged but not deployed or released.
 
 Implemented and locally verified so far:
 
@@ -44,13 +43,17 @@ sites/stores management, procurement and stock workflows, finance,
 assets, offline synchronization, and reporting. See
 `docs/implementation/ROADMAP.md` for the phased plan.
 
-Verification performed for Slice C in this workspace: 72 backend
+Verification performed for Slice C: locally, 72 backend
 unit/integration tests, 13 PostgreSQL RLS tests against the real
 database roles, 29 frontend tests, frontend lint/typecheck/production
 build, Ruff, Django checks, migration consistency, OpenAPI validation,
-and a clean-database migration run. These are local results; remote CI
-evidence is recorded in `IMPLEMENTATION_LOG.md` once the pull request
-runs.
+and a clean-database migration run. Remotely, PR #13 required checks
+(Backend lint/migrations/tests/RLS and Frontend lint/typecheck/build)
+passed on GitHub Actions, as did the advisory Dependency audit and
+Secret scan (see `IMPLEMENTATION_LOG.md`). Post-merge, the running
+local application was inspected in a browser (login, authenticated
+dashboard, organization profile view/edit) and genuine screenshots
+were captured under `docs/implementation/screenshots/`.
 
 ## Authoritative Architecture
 

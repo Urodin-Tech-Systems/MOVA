@@ -1,9 +1,9 @@
 ﻿# MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2 Slice C implemented and verified locally
-on branch `feature/slice-c-organization-profile` (based on `main`
-`965ab7a`); pull request, remote CI and merge pending — not yet merged
-or released
+**Stage:** Phase 1, Increment 1.2 Slice C merged to `main` via PR #13
+(merge commit `0708b1b`, 2026-12-13) with all required remote CI checks
+passing; post-merge documentation closeout and genuine browser
+screenshots recorded on `docs/slice-c-closeout` — not deployed/released
 **Last updated:** 2026-12-13
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
@@ -117,8 +117,10 @@ or released
   passed on PR #11 (Backend lint/migrations/tests/RLS; Frontend
   lint/typecheck/test/build). `apps/web/next-env.d.ts` local modification
   preserved unstaged (SHA256 `0F706298...`).
-- Increment 1.2 Slice C — Organization Profile Management (implemented
-  and verified locally, pending PR/CI/merge): optional profile fields on
+- Increment 1.2 Slice C — Organization Profile Management (merged:
+  PR #13 https://github.com/Urodin-Tech-Systems/MOVA/pull/13, implementation
+  commit `73a9e03`, merge commit `0708b1b579e05eb1a3c8ba6d57c073daef9b5092`,
+  merged 2026-12-13T13:49:28Z after required CI passed): optional profile fields on
   the existing Organization model (type catalogue, registration number,
   contact, address, country/timezone/currency/locale, fiscal year start)
   via migration `organizations.0002`; `GET`/`PATCH
@@ -137,7 +139,16 @@ or released
   passed, clean-database migration verified (FORCE RLS intact after
   restoring it with pending FK trigger events flushed via
   `SET CONSTRAINTS ALL IMMEDIATE`), and `authorization.0004`
-  reverse/reapply verified. Remote CI pending the Slice C PR.
+  reverse/reapply verified. Remote CI on PR #13: Backend (lint,
+  migrations, tests, RLS) and Frontend (lint, typecheck, build) passed
+  on both push and PR runs; advisory Dependency audit and Secret scan
+  also passed. Browser verification (post-merge closeout, local dev
+  environment): login page, authenticated dashboard (showing
+  `organization.update` among 14 context permissions), and the
+  organization profile page were inspected running; demo profile values
+  saved through the real form (success message, `PATCH` 200) and
+  confirmed persisted by a subsequent `GET`. Genuine screenshots in
+  `docs/implementation/screenshots/`. Not deployed or released.
 
 ## Implemented, not yet verified
 
@@ -154,10 +165,10 @@ or released
 
 ## Blockers
 
-1. **GitHub CLI:** `gh` is not authenticated. Git push authentication works via
-   the stored credential manager; install/authenticate `gh` for PR and workflow
-   operations. Read-only GitHub API checks are available while the repository
-   is public.
+1. **GitHub CLI:** resolved — `gh` is authenticated (account
+   `fortunembwana`, `repo`/`workflow` scopes) and was used for the Slice C
+   push, PR #13 creation, CI watching and merge. Earlier entries recording
+   `gh` as unauthenticated were accurate when made.
 
 Resolved environment note: Docker Desktop WSL integration for Ubuntu remains
 disabled, but Docker from PowerShell is verified working (Compose PostgreSQL
@@ -166,7 +177,9 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Complete Slice C delivery: final staged-diff review, commit, push, open
-the pull request against `main`, wait for required CI, and merge only if
-all checks pass. (CI-1 follow-up merged as PR #10, `15764f9`; Slice B
-merged as PR #11, `8426f1c`; Slice C not yet merged.)
+Slice C delivery is complete (merged PR #13, `0708b1b`). Next approved
+action: owner review/planning of the next Increment 1.2 slice
+(organization hierarchy and departments/sites) against Architecture
+v2.0 and `docs/implementation/ROADMAP.md`. No further feature has been
+started. (CI-1 follow-up merged as PR #10, `15764f9`; Slice B merged as
+PR #11, `8426f1c`; Slice C merged as PR #13, `0708b1b`.)

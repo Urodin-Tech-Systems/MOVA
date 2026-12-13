@@ -670,3 +670,113 @@ Suggested topics: `django`, `postgresql`, `multi-tenant`, `nextjs`,
 added only after capturing the running application shell/profile page
 with demo data; none are claimed now. A LinkedIn/pinned-repository
 update is reasonable only after the Slice C PR merges with green CI.
+
+---
+
+## 2026-12-13 — Increment 1.2 Slice C post-merge closeout (PR #13 merged)
+
+Branch: `docs/slice-c-closeout`, based on verified `main` at `0708b1b`.
+Scope: documentation closeout, genuine local browser evidence, and
+merged-branch cleanup only. No new feature, migration, deployment or
+architecture change. `apps/web/next-env.d.ts` (SHA256 `0F706298...`,
+unchanged before/after) and `.codex/` were preserved unstaged.
+
+### Slice C release evidence (remote, verified via GitHub)
+
+- Push of `feature/slice-c-organization-profile`: exit code 0;
+  remote head confirmed `73a9e03d966b384868078d22825bd978373b32d2`.
+- PR #13 (https://github.com/Urodin-Tech-Systems/MOVA/pull/13),
+  `feat: add organization profile management`, merged
+  2026-12-13T13:49:28Z; merge commit
+  `0708b1b579e05eb1a3c8ba6d57c073daef9b5092` (merge-commit method, no
+  protection bypass). `origin/main` verified at `0708b1b`, which
+  contains `73a9e03`.
+- GitHub Actions on PR #13 — required checks passed on both the push
+  run (49116786914) and the PR run (49117168901): Backend (lint,
+  migrations, tests, RLS) pass; Frontend (lint, typecheck, build) pass.
+  Advisory checks (non-blocking by design, security workflow) also
+  passed on run 49117168844: Dependency audit pass; Secret scan pass.
+  These remote results are in addition to, and distinct from, the local
+  results recorded in the Slice C entry above (72 backend tests,
+  13 PostgreSQL RLS tests, 29 frontend tests, Ruff/Django/migration/
+  OpenAPI checks, clean-database migration — all executed locally).
+
+### Local browser verification executed (2026-12-13, this closeout)
+
+- Existing supported setup reused: PostgreSQL 16 via `compose.yaml`
+  (`mova-db-1`, already running before this task and left running;
+  host port 5433), `mova.ps1 migrate` (no migrations to apply),
+  `mova.ps1 seed` (idempotent; tenant `demo`, organization `HQ`,
+  user `admin@mova.local`), Django `runserver 127.0.0.1:8000` and
+  Next.js dev server `127.0.0.1:3000`, both started by this task and
+  stopped afterwards (listener processes on 8000/3000 confirmed gone).
+  Backend health: `GET /api/v1/health/live` 200 `{"status":"ok",...}`;
+  `/health/ready` 200 `{"status":"ready"}`; frontend `GET /` 200.
+- Inspected in a real (headless Chrome) browser against the running
+  application: anonymous login page; authenticated dashboard for the
+  seeded development administrator (server-verified context
+  Demo Tenant / Head Office (HQ), API Online, 14 permissions in
+  context including `organization.update`; navigation marks Sites,
+  Roles & assignments and Audit as Planned, which is accurate — they
+  are not implemented as pages yet); organization profile page in its
+  as-seeded unconfigured state; then demo values entered through the
+  real profile form (email `hq@mova.local`, city Blantyre, country MW,
+  timezone Africa/Blantyre, locale en-MW, base currency MWK) and saved
+  with the form's Save action — page reported "Organization profile
+  saved.", the API log shows `PATCH /api/v1/organization/profile 200`,
+  and a subsequent `GET` returned the persisted values. The seeded
+  local development administrator password was temporarily reset to
+  log in for this verification and restored from `.env` afterwards
+  (value never printed, committed or reported). The demo profile
+  values above now exist only in the local development database.
+- The in-app browser/CUA host was unavailable in this environment, so
+  screenshots were captured with the already-installed Chrome in
+  headless mode (1440x900) driven by script — no unrelated tooling was
+  installed, and no image was fabricated or AI-generated.
+
+### Genuine screenshots (local dev environment, seeded demo data)
+
+- `docs/implementation/screenshots/login-anonymous.png` — anonymous
+  Sign in to MOVA page (Slice A login, real running app).
+- `docs/implementation/screenshots/dashboard-authenticated.png` —
+  authenticated Slice B shell/dashboard: server-verified tenant/org
+  selectors, Online API card, permission chips incl.
+  `organization.update`, Planned labels on unimplemented nav items.
+- `docs/implementation/screenshots/organization-profile-unconfigured.png`
+  — Slice C `/organization` page as seeded: "No profile details are
+  configured yet", platform-controlled code/status, empty fields.
+- `docs/implementation/screenshots/organization-profile-configured.png`
+  — same page after saving demo values through the real form
+  (contact/address/localization/financial sections populated).
+  This supersedes the Slice C entry's "no screenshots captured"
+  limitation, which was accurate when written; the earlier entry is
+  preserved unedited for history.
+
+### Branch cleanup (verified before deletion)
+
+- Inventory at start: local `main`, `feature/slice-c-organization-profile`
+  (checked out); remote `main`, `feature/slice-c-organization-profile`,
+  and 7 Dependabot branches with OPEN PRs #3–#9; default branch `main`
+  (active `main` ruleset).
+- Deleted: local `feature/slice-c-organization-profile` via safe
+  `git branch -d` and remote via `--delete` (no force) — verified
+  fully merged (`73a9e03` is an ancestor of `origin/main`, zero unique
+  commits, PR #13 MERGED). 1 local + 1 remote deletion.
+- Retained: `main` (default, ruleset-protected) and all 7 Dependabot
+  branches (open PRs #3–#9, unmerged — left for separate dependency
+  review). After prune, remote branches are `main` + 7 Dependabot;
+  no open PR was affected.
+
+### Limitations remaining
+
+- Slice C is merged, not deployed or released. Production settings and
+  container deployment remain planned/unverified.
+- Browser verification covered login, dashboard and organization
+  profile view/edit with the seeded administrator account. Read-only
+  (no `organization.update`) browser behaviour and validation-error
+  display were covered by the automated frontend/backend suites, not
+  re-driven manually in this closeout.
+- PATCH still requires the explicit organization selector header
+  (established middleware pattern; the frontend always sends the
+  server-verified active organization). No mobile-viewport screenshots
+  were captured.
