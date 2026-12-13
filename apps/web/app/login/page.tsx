@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
+import { useSession } from "@/components/session-provider";
 import { login } from "@/lib/auth-client";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { applySession } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +20,8 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
+      const session = await login(email.trim(), password);
+      applySession(session);
       router.replace("/");
       router.refresh();
     } catch (err) {
