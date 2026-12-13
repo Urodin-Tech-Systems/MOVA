@@ -6,7 +6,7 @@ You are working on MOVA (Management & Operations Value Application), a Urodin Te
 
 The authoritative engineering specification is:
 
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
+`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline; the Markdown v2.1 is the working authority)
 
 Read it before making architectural or implementation decisions. Do not substitute assumptions or generic architecture preferences for approved decisions.
 
@@ -88,3 +88,4 @@ After each milestone update `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md`, releva
 - Short-lived branches; `main` is protected in the remote.
 - Never force-push. Never commit failed or unreviewed work just to create a milestone.
 - Do not push until the target remote is verified **private** and approved.
+

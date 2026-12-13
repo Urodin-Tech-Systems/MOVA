@@ -1,8 +1,10 @@
 ﻿# MOVA
 ## Management & Operations Value Application
 
-MOVA is being developed by Urodin Tech Systems (UTS) as an enterprise
-operations and resource-control platform. The problem it addresses is
+MOVA is being developed by Urodin Tech Systems (UTS) as an configurable enterprise
+operations platform connecting people, organisational authority, projects,
+procurement, resources, finance, workflows, evidence and management
+information. The problem it addresses is
 fragmented administration: organizations typically track requests,
 approvals, stock, money and assets across spreadsheets, paper records and
 disconnected tools, which makes accountability and auditability hard. MOVA
@@ -38,9 +40,12 @@ Implemented and locally verified so far:
   `organization.read` / `organization.update` permissions, with audit
   history and transactional outbox events for actual changes.
 
-Planned or in development: organization hierarchy and departments,
-sites/stores management, procurement and stock workflows, finance,
-assets, offline synchronization, and reporting. See
+Planned (architecture v2.1): organisational structure foundation (next),
+unit scopes, approval authority/safe delegation, workflow definitions,
+then Projects & Grants, Procurement, Inventory, Finance foundations,
+People/Leave, Timesheets & Effort Allocation, Travel/Fleet/Assets, and
+Payroll as a future domain; plus offline synchronization and reporting.
+See `docs/architecture/MODULE-CATALOGUE.md` for the module catalogue. See
 `docs/implementation/ROADMAP.md` for the phased plan.
 
 Verification performed for Slice C: locally, 72 backend
@@ -57,7 +62,7 @@ were captured under `docs/implementation/screenshots/`.
 
 ## Authoritative Architecture
 
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md` (Version 2.0, approved 04 December 2026).
+`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (Version 2.1, 13 December 2026; supersedes v2.0 where stated - v2.0 preserved unchanged as historical baseline).
 
 The original `.docx` and the UTS Product Portfolio PDF are not present in this workspace. The Markdown architecture is the working engineering authority.
 
@@ -83,7 +88,9 @@ authenticated user's memberships — the browser can request a context,
 but the server only accepts memberships it can verify. PostgreSQL
 row-level security is used as defence in depth on top of application
 authorization, not instead of it. The full approved design is in
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`.
+`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md`, with the
+module catalogue in `docs/architecture/MODULE-CATALOGUE.md` and decisions
+ADR-028 to ADR-036 in `docs/decisions/`.
 
 ## Repository Structure
 
@@ -162,3 +169,4 @@ MOVA is independent of the UTS Smart POS + Merchant Inventory Tracker and other 
 ## Governance
 
 The approved architecture takes precedence over assumptions, generated code and undocumented implementation choices. Material deviations require an ADR and product-owner approval. See `AGENTS.md`, `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md` and `docs/`.
+

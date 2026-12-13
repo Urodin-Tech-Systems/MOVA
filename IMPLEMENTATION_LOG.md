@@ -780,3 +780,71 @@ unchanged before/after) and `.codex/` were preserved unstaged.
   (established middleware pattern; the frontend always sends the
   server-verified active organization). No mobile-viewport screenshots
   were captured.
+
+---
+
+## 2026-12-13 - Architecture v2.1 consolidation, module strategy and roadmap revision (documentation only)
+
+Branch: `docs/architecture-v2.1-consolidation`, based on verified `main`
+`8dea00c1b459a2c29adbf7e01e6795c427a19e80` (PR #14). **Documentation-only:**
+no application code, models, migrations, APIs, permissions, frontend,
+schemas, seed data, deployment or CI workflow files changed. D1 was
+planned (hand-off) but **not started**. Protected local changes preserved
+unstaged and unmodified: `apps/web/next-env.d.ts`, `.codex/`.
+
+### Source documents inspected (complete)
+Architecture v2.0 (925 lines, preserved unchanged); the organisational-
+authority/workflow discovery proposal (1,190 lines, previously untracked -
+now included with reconciliation header); ROADMAP; PROJECT_STATUS;
+IMPLEMENTATION_LOG; README; ADR-REGISTER (ADR-001..027). Code/tests inspected
+only to verify status: no unit/workflow/delegation-API surfaces exist;
+`Delegation` whole-bundle evaluation confirmed in
+`authorization/services.py` with no route in `api/urls.py`; `AccessScope`
+tenant/org/self only with inert `include_descendants`; `Site` bare probe.
+
+### Decisions recorded
+- New authoritative `MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 kept
+  as historical baseline) + `MODULE-CATALOGUE.md` (single detailed catalogue:
+  Platform Core mandatory + six optional business groups; distinguish module
+  vs capability vs integration; three control levels - platform availability,
+  tenant entitlement, organisation activation - ADR-035).
+- ADR-028 structure/typed relationships; ADR-029 scopes/inheritance/RLS
+  deferral; ADR-030 delegation redesign (**no delegation API until
+  implemented+tested**); ADR-031 approval authority; ADR-032 workflow
+  definitions/snapshots/execution hand-off; ADR-033 **placements + recursive
+  CTE, closure table deferred with evidence-based revisit trigger**;
+  ADR-034 config governance tiers (supersedes ADR-025); ADR-035 catalogue/
+  entitlement/activation; ADR-036 ownership/integration (incl. Timesheets as
+  approved-effort record - not payroll/GL; Payroll future domain, Finance-
+  owned postings, no hard-coded jurisdiction rules; Projects first-class).
+- Proposal Q1-Q8 resolved (recorded in proposal reconciliation header +
+  respective ADRs); proposal corrected where v2.1 prevails (projects not a
+  permanent unit type; no UnitClosure in D1).
+- ROADMAP resequenced: next is Increment 1.2-D1 (plan:
+  `docs/implementation/D1-ORGANISATIONAL-STRUCTURE-FOUNDATION-PLAN.md`),
+  then D2 scopes, D3 authority/delegation, D4 workflow definitions,
+  module controls; execution with first consuming domain + Finance
+  foundations in Phase 2; Payroll last/future. Nothing marked complete
+  without evidence; Architecture v2.1 Section 12 records implemented vs
+  planned at `8dea00c`.
+
+### Validation executed (this entry's work)
+- Markdown link + code-fence validator (uv python, temporary script removed):
+  **passed after fixing ADR-028..036 register links** (initial run found the
+  zero-padding defect; fixed and re-ran clean). All relative links in changed
+  docs resolve; fences balanced. Mermaid blocks reviewed syntactically by
+  inspection (no mermaid CLI in repo; stated limitation).
+- Mojibake repair: proposals file double-encoding (from PowerShell ANSI read)
+  detected (220 markers) and repaired to clean UTF-8 (0 markers); two files
+  restored from git and re-edited via UTF-8 python to avoid recurrence.
+- `git diff` inspection: v2.0 untouched; changed set is documentation only
+  (enumerated in PR). No test suite was run - none is applicable to a
+  docs-only change beyond CI on the PR (link/fence validation above was
+  executed locally).
+
+### Remaining risks / deferred
+ADR-020 durable worker (blocks execution timers), ADR-014 auth/SSO, ADR-019
+object storage, ADR-026 offline sync, ADR-027 deployment profiles remain
+open. Unit-level RLS (ADR-029) and closure table (ADR-033) deferred with
+named revisit triggers. Timesheet/Payroll statutory and donor-rule packs
+require specialist validation before any implementation claim.
