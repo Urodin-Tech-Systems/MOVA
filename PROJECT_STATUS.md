@@ -1,9 +1,9 @@
 ﻿# MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2 Slice A merged (PR #1, `0d54cf6`); CI-1
-merged (PR #2, merge commit `96e27ef`); post-merge CI fixes on
-`chore/ci-foundation` pending a follow-up PR; Slice B not yet started
-**Last updated:** 2026-12-12
+**Stage:** Phase 1, Increment 1.2 Slice B merged (PR #11, merge commit
+`8426f1c`); Slice C (Organization Profile Management) planned — plan to be
+presented for review before implementation
+**Last updated:** 2026-12-13
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
 ## Status legend
@@ -104,6 +104,19 @@ merged (PR #2, merge commit `96e27ef`); post-merge CI fixes on
   passed, `ruff` passed, schema validation passed, and migrations plus RLS were
   verified on a clean database.
 
+- Increment 1.2 Slice B (PR #11, commit `63bd880`, merge commit `8426f1c`,
+  2026-12-13): session provider with explicit loading/authenticated/
+  anonymous/error states and classified failures; authentication route
+  guard; application shell with permission-aware navigation and
+  server-supplied tenant/organization selectors; authenticated dashboard;
+  same-origin API access with no upstream URL exposure; login
+  Content-Type fix with regression tests; Vitest frontend suite (19 tests)
+  wired into CI. Local verification: frontend tests (19 passed), lint,
+  typecheck, and production build passed; all required GitHub checks
+  passed on PR #11 (Backend lint/migrations/tests/RLS; Frontend
+  lint/typecheck/test/build). `apps/web/next-env.d.ts` local modification
+  preserved unstaged (SHA256 `0F706298...`).
+
 ## Implemented, not yet verified
 
 - Production settings (`config.settings.prod`) pass system checks but were not
@@ -131,6 +144,6 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Merge the CI-1 follow-up fix PR (Gitleaks action replaced by checksum-verified
-pinned binary; Next.js artifact hidden-files fix), then begin Increment 1.2
-Slice B (authenticated application shell) on `feature/1.2b-app-shell`.
+Review the Slice C (Organization Profile Management) implementation plan.
+Do not begin Slice C implementation until the plan is approved. (CI-1
+follow-up merged as PR #10, `15764f9`; Slice B merged as PR #11, `8426f1c`.)

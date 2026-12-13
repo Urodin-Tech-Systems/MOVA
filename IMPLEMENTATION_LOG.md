@@ -485,3 +485,53 @@ Commit: `35daa84b3f7b3209f3e9317052de7c3e71505149`
   frontend artifact upload sets `include-hidden-files: true`. YAML re-parsed
   OK. Local `main` updated to `96e27ef`; `apps/web/next-env.d.ts` remains
   unstaged/uncommitted with its recovered pre-existing modification.
+
+### PR #10 merge (2026-12-13, recorded retrospectively)
+
+- CI-1 follow-up fixes merged via PR #10 (merge commit
+  `15764f9`), establishing the base for Slice B. Short SHA verified in
+  `git log` against `origin/main` during Slice B closeout.
+
+### Increment 1.2 Slice B — implementation, verification and merge (2026-12-13)
+
+- Scope (approved): session provider and authentication state management;
+  authentication route guard; application shell and navigation; tenant and
+  organization context switching; dashboard foundation; same-origin API
+  access; login Content-Type fix and regression tests; Vitest configuration
+  and frontend CI test integration. No backend changes.
+- Branch `feature/1.2b-app-shell`; commit
+  `63bd880` ("feat: implement Increment 1.2 Slice B application shell and
+  session management"); 17 files changed. PR #11
+  (https://github.com/Urodin-Tech-Systems/MOVA/pull/11) merged into `main`;
+  merge commit `8426f1c6a80dbd83fb0d185ffde9dda97b5cf175`
+  (2026-12-13T05:40:52Z). Local `main` fast-forwarded and verified
+  synchronized with `origin/main`.
+- Security properties: backend remains the authorization authority
+  (frontend gating is presentation only); context selectors are accepted
+  only from the server session payload and re-validated server-side;
+  context switches clear previous-context data until revalidation;
+  HTTP 401 clears authentication while HTTP 403 preserves a valid session;
+  no tokens stored client-side; no upstream API URL exposed to the browser.
+- Local verification executed (Windows, 2026-12-13): `npm run test`
+  (Vitest) — **3 files, 19 tests passed**; `npm run lint` — passed;
+  `npm run typecheck` — passed; `npm run build` — passed. Backend local
+  re-run was blocked by a sandbox venv lock failure (broken local venv
+  interpreter link; uv python lock access denied); backend code is
+  unchanged by Slice B, and backend evidence was obtained from required
+  GitHub CI on PR #11.
+- Remote CI on PR #11: **all checks passed** — Backend (lint, migrations,
+  tests, RLS) pass; Frontend (lint, typecheck, build, incl. new test step)
+  pass; advisory Dependency audit and Secret scan pass. PR state MERGED,
+  mergeable MERGEABLE before merge; no branch-protection bypass, no
+  force-push, no production deployment.
+- Remote visibility precondition: repository `Urodin-Tech-Systems/MOVA`
+  visibility verified via `gh repo view` as PUBLIC, which is the recorded
+  owner decision (2026-12-11; see entry above). No secrets are tracked;
+  push proceeded under that decision plus explicit task authorization.
+- Protected file: the production build regenerated
+  `apps/web/next-env.d.ts`; it was restored byte-for-byte to the expected
+  pre-existing local modification (SHA256
+  `0F70629890B72A0A82E91972CC032C04B658B26C265373CB711CF576BFBF8FCC`,
+  `.next/dev/types/` paths, LF endings with trailing newline). The file
+  was excluded from staging and from commit `63bd880`, and its hash was
+  re-verified after merge and branch operations.
