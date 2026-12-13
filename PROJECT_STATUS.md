@@ -1,11 +1,10 @@
-﻿# MOVA Project Status
+# MOVA Project Status
 
 **Stage:** Phase 1, Increment 1.2 Slice C merged to `main` via PR #13
 (merge commit `0708b1b`, 2026-12-13) with all required remote CI checks
-passing; post-merge documentation closeout and genuine browser
-screenshots recorded on `docs/slice-c-closeout` — not deployed/released
+passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 consolidation (ADR-028..036, module catalogue) in documentation PR - not deployed/released
 **Last updated:** 2026-12-13
-**Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
+**Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
 
@@ -159,9 +158,19 @@ screenshots recorded on `docs/slice-c-closeout` — not deployed/released
 
 ## Planned
 
-- Phase 1 platform-core increments after 1.1 (organization CMS, audit viewer,
-  documents, forms, workflow, notifications, entitlements).
-- Full offline command envelopes, durable workers and synchronization.
+- **Next implementation: Increment 1.2-D1 - Organisational Structure Foundation**
+  (unit types/units/placements/relationships, UnitAssignment/ReportingLine,
+  Site.home_unit backfill; ADR-028/033). Planned in the D1 hand-off from the
+  v2.1 documentation task; **not started**.
+- Phase 1 platform-core increments after D1: D2 unit scopes/role admin, D3
+  approval authority + ADR-030 safe delegation (no delegation API before it),
+  D4 workflow definitions, module entitlement/activation, audit viewer,
+  documents, forms, notifications.
+- Business modules per Architecture v2.1 / MODULE-CATALOGUE.md - all planned,
+  none implemented: Projects & Grants, Procurement, Inventory, Finance,
+  People/Leave, Timesheets & Effort Allocation, Payroll (future), Travel,
+  Fleet, Assets, Governance/Performance.
+- Full offline command envelopes, durable workers (ADR-020) and synchronization.
 
 ## Blockers
 
@@ -177,9 +186,10 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Slice C delivery is complete (merged PR #13, `0708b1b`). Next approved
-action: owner review/planning of the next Increment 1.2 slice
-(organization hierarchy and departments/sites) against Architecture
-v2.0 and `docs/implementation/ROADMAP.md`. No further feature has been
-started. (CI-1 follow-up merged as PR #10, `15764f9`; Slice B merged as
-PR #11, `8426f1c`; Slice C merged as PR #13, `0708b1b`.)
+Architecture v2.1 consolidation (this documentation change, based on verified
+`main` `8dea00c`), ADR-028..036: no application code changed and **D1 was not
+started**. Next approved action: implement **Increment 1.2-D1 -
+Organisational Structure Foundation** from the approved D1 hand-off plan
+(maintained with the v2.1 PR) under a separate BUILD task. (CI-1 follow-up
+merged as PR #10, `15764f9`; Slice B merged as PR #11, `8426f1c`; Slice C
+merged as PR #13, `0708b1b`; Slice C closeout PR #14, `8dea00c`.)
