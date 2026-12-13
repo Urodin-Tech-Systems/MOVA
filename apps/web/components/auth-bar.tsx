@@ -2,49 +2,22 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
 
-import { fetchSession, logout } from "@/lib/auth-client";
-import type { SessionState } from "@/lib/auth-client";
+import { useSession } from "@/components/session-provider";
 
 export default function AuthBar() {
   const router = useRouter();
-  const [session, setSession] = useState<SessionState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { status, session, errorKind, logout } = useSession();
 
-  useEffect(() => {
-    let cancelled = false;
-    fetchSession()
-      .then((state) => {
-        if (!cancelled) setSession(state);
-      })
-      .catch(() => {
-        if (!cancelled) setError("Session unavailable");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  async function onLogout() {
-    setError(null);
-    try {
-      await logout();
-      setSession({ authenticated: false });
-      router.replace("/login");
-      router.refresh();
-    } catch {
-      setError("Logout failed");
-    }
+  if (status === "loading") {
+    return (
+      <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
+        Checking session…
+      </p>
+    );
   }
 
-  if (error) {
-    return <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>;
-  }
-  if (session === null) {
-    return <p className="text-sm text-slate-500 dark:text-slate-400">Checking session…</p>;
-  }
-  if (!session.authenticated) {
+  if (status === "anonymous" || !session?.authenticated) {
     return (
       <Link
         href="/login"
@@ -54,15 +27,31 @@ export default function AuthBar() {
       </Link>
     );
   }
+
+  async function onLogout() {
+    await logout();
+    router.replace("/login");
+    router.refresh();
+  }
+
   return (
     <div className="flex items-center gap-4">
-      <p className="text-sm text-slate-600 dark:text-slate-400">
-        {session.user?.email}
-        {session.active_tenant ? ` · ${session.active_tenant.name}` : ""}
-      </p>
+      <div className="text-right">
+        <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+          {session.user?.full_name ?? session.user?.email}
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">{session.user?.email}</p>
+        {errorKind ? (
+          <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+            {errorKind === "forbidden"
+              ? "Access denied for the selected context."
+              : "Session action failed — please retry."}
+          </p>
+        ) : null}
+      </div>
       <button
         type="button"
-        onClick={onLogout}
+        onClick={() => void onLogout()}
         className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700"
       >
         Sign out
