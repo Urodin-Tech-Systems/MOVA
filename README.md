@@ -1,12 +1,56 @@
 ﻿# MOVA
 ## Management & Operations Value Application
 
-MOVA is an enterprise operations, resource-control and management platform developed by Urodin Tech Systems (UTS). It connects organizational decisions, commitments, physical resources, money, people, evidence and outcomes through configurable, integrated business processes.
+MOVA is being developed by Urodin Tech Systems (UTS) as an enterprise
+operations and resource-control platform. The problem it addresses is
+fragmented administration: organizations typically track requests,
+approvals, stock, money and assets across spreadsheets, paper records and
+disconnected tools, which makes accountability and auditability hard. MOVA
+is intended to bring those records into one configurable system where
+decisions, commitments, resources and outcomes can be traced.
 
-This repository is at **Phase 1, Increment 1.1** (platform core: identity,
-tenant context and authorization), verified locally and in remote CI on
-commit `7318053`. It contains the platform skeleton, tenant-isolation
-foundation and quality gates; business domains are not implemented yet.
+The intended users are administrators and operational staff in
+organizations that manage purchasing, stores, internal resources and
+approvals — not retail point-of-sale customers. MOVA is a development
+project, not a released product: there are no production users or
+deployments yet, and the business domains (procurement, finance, assets)
+are planned phases rather than finished features.
+
+## Current status
+
+The repository is at **Phase 1, Increment 1.2 Slice C** (branch
+`feature/slice-c-organization-profile`, based on `main` at `965ab7a`).
+Slice C is implemented and tested locally; its pull request, CI run and
+merge are still pending at the time of writing, so this README does not
+describe it as released.
+
+Implemented and locally verified so far:
+
+- Platform foundation: Django modular monolith, PostgreSQL with
+  tenant-scoped row-level security, and CI quality gates.
+- Identity and authorization: session authentication, server-verified
+  tenant/organization context, and a deny-by-default permission system
+  with roles and scoped assignments.
+- Application shell: authenticated Next.js interface with
+  permission-aware navigation and organization context switching.
+- Organization Profile Management (Slice C): editable organization
+  identity, contact, address, localization and financial-configuration
+  fields behind `GET`/`PATCH /api/v1/organization/profile`, enforced by
+  `organization.read` / `organization.update` permissions, with audit
+  history and transactional outbox events for actual changes.
+
+Planned or in development: organization hierarchy and departments,
+sites/stores management, procurement and stock workflows, finance,
+assets, offline synchronization, and reporting. See
+`docs/implementation/ROADMAP.md` for the phased plan.
+
+Verification performed for Slice C in this workspace: 72 backend
+unit/integration tests, 13 PostgreSQL RLS tests against the real
+database roles, 29 frontend tests, frontend lint/typecheck/production
+build, Ruff, Django checks, migration consistency, OpenAPI validation,
+and a clean-database migration run. These are local results; remote CI
+evidence is recorded in `IMPLEMENTATION_LOG.md` once the pull request
+runs.
 
 ## Authoritative Architecture
 
@@ -22,7 +66,21 @@ The original `.docx` and the UTS Product Portfolio PDF are not present in this w
 - Tenant isolation: application authorization, database constraints and PostgreSQL RLS
 - Runtime: Docker/OCI containers
 - CI/CD: GitHub Actions
-- Testing: pytest, Django/DRF API tests, frontend checks, Playwright (later)
+- Testing: pytest (unit, integration and PostgreSQL security suites), Vitest frontend tests
+
+## Architecture in brief
+
+MOVA starts as a modular monolith: one Django application with clearly
+separated platform-core modules (tenants, organizations, identity,
+authorization, audit, events) and a Next.js frontend. A tenant is the
+commercial and security boundary; organizations live inside a tenant and
+carry their own profile and memberships. The active tenant and
+organization for a request are always derived on the server from the
+authenticated user's memberships — the browser can request a context,
+but the server only accepts memberships it can verify. PostgreSQL
+row-level security is used as defence in depth on top of application
+authorization, not instead of it. The full approved design is in
+`docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`.
 
 ## Repository Structure
 
@@ -70,7 +128,17 @@ powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 frontend
 ```
 
 Backend health: `http://localhost:8000/api/v1/health/live` and `/api/v1/health/ready`.
-Frontend: `http://localhost:3000`.
+Frontend: `http://localhost:3000`. After signing in, the organization
+profile is available at `/organization` when the user's role grants
+`organization.read`.
+
+Useful documentation:
+
+- `PROJECT_STATUS.md` — what is implemented, verified, planned or blocked.
+- `IMPLEMENTATION_LOG.md` — dated record of work and actual test evidence.
+- `docs/implementation/ROADMAP.md` — phased delivery plan.
+- `docs/operations/COMMANDS.md` — day-to-day commands.
+- `docs/security/TENANT-ISOLATION.md` — how tenant isolation is enforced and tested.
 
 ## Architectural Rules
 

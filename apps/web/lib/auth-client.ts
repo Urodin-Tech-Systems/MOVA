@@ -89,7 +89,7 @@ function readCsrfCookie(): string | null {
   return match ? decodeURIComponent(match.slice("csrftoken=".length)) : null;
 }
 
-async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers ?? undefined);
   headers.set("Accept", "application/json");
   if (init.body != null) {
@@ -111,7 +111,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
   }
 }
 
-async function withCsrf(init: RequestInit = {}): Promise<RequestInit> {
+export async function withCsrf(init: RequestInit = {}): Promise<RequestInit> {
   const token = readCsrfCookie();
   return {
     ...init,
@@ -122,7 +122,7 @@ async function withCsrf(init: RequestInit = {}): Promise<RequestInit> {
   };
 }
 
-function selectorHeaders(selectors?: ContextSelectors): Record<string, string> {
+export function selectorHeaders(selectors?: ContextSelectors): Record<string, string> {
   const headers: Record<string, string> = {};
   if (selectors?.tenantId) headers["X-Tenant-ID"] = selectors.tenantId;
   if (selectors?.organizationId) headers["X-Organization-ID"] = selectors.organizationId;

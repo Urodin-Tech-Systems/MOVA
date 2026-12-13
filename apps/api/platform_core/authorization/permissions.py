@@ -17,6 +17,8 @@ from platform_core.authorization.services import (
 from platform_core.tenants.context import tenant_context
 
 ACTION_TENANT_READ = "tenant.read"
+ACTION_ORGANIZATION_READ = "organization.read"
+ACTION_ORGANIZATION_UPDATE = "organization.update"
 ACTION_SITE_READ = "organization.site.read"
 ACTION_SITE_CREATE = "organization.site.create"
 ACTION_ROLE_READ = "authorization.role.read"

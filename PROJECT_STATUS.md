@@ -1,8 +1,9 @@
 ﻿# MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2 Slice B merged (PR #11, merge commit
-`8426f1c`); Slice C (Organization Profile Management) planned — plan to be
-presented for review before implementation
+**Stage:** Phase 1, Increment 1.2 Slice C implemented and verified locally
+on branch `feature/slice-c-organization-profile` (based on `main`
+`965ab7a`); pull request, remote CI and merge pending — not yet merged
+or released
 **Last updated:** 2026-12-13
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
 
@@ -116,6 +117,27 @@ presented for review before implementation
   passed on PR #11 (Backend lint/migrations/tests/RLS; Frontend
   lint/typecheck/test/build). `apps/web/next-env.d.ts` local modification
   preserved unstaged (SHA256 `0F706298...`).
+- Increment 1.2 Slice C — Organization Profile Management (implemented
+  and verified locally, pending PR/CI/merge): optional profile fields on
+  the existing Organization model (type catalogue, registration number,
+  contact, address, country/timezone/currency/locale, fiscal year start)
+  via migration `organizations.0002`; `GET`/`PATCH
+  /api/v1/organization/profile` resolved only from verified server-side
+  context; new `organization.update` permission (migration
+  `authorization.0004`, granted to system owner/admin roles only);
+  audit before/after for changed fields only and transactional outbox
+  event `organization.profile.updated` in the same transaction (no
+  audit/event for no-op submissions); responsive `/organization`
+  frontend page with permission-aware controls and navigation. Local
+  verification: 72 backend unit/integration tests passed (27 new Slice C
+  tests, including cross-org/cross-tenant denial, tampered-identifier,
+  validation, no-op and rollback cases, and clearing validated fields),
+  13 PostgreSQL RLS tests passed, frontend 29 tests + lint + typecheck +
+  production build passed, Ruff/Django/migration-drift/OpenAPI checks
+  passed, clean-database migration verified (FORCE RLS intact after
+  restoring it with pending FK trigger events flushed via
+  `SET CONSTRAINTS ALL IMMEDIATE`), and `authorization.0004`
+  reverse/reapply verified. Remote CI pending the Slice C PR.
 
 ## Implemented, not yet verified
 
@@ -144,6 +166,7 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Review the Slice C (Organization Profile Management) implementation plan.
-Do not begin Slice C implementation until the plan is approved. (CI-1
-follow-up merged as PR #10, `15764f9`; Slice B merged as PR #11, `8426f1c`.)
+Complete Slice C delivery: final staged-diff review, commit, push, open
+the pull request against `main`, wait for required CI, and merge only if
+all checks pass. (CI-1 follow-up merged as PR #10, `15764f9`; Slice B
+merged as PR #11, `8426f1c`; Slice C not yet merged.)
