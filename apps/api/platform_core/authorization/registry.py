@@ -30,6 +30,13 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             requires_organization=True,
         ),
         PermissionDefinition(
+            "organization.update",
+            "organization",
+            "Update organization profile",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
             "organization.site.read",
             "organization",
             "Read sites",

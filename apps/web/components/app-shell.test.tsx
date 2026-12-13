@@ -7,6 +7,7 @@ import type { SessionState } from "@/lib/auth-client";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/",
 }));
 
 const TENANT_A = "11111111-1111-4111-8111-111111111111";
@@ -68,7 +69,9 @@ describe("AppShell", () => {
     const nav = within(screen.getByRole("navigation", { name: "Primary" }));
     // Granted permissions: Sites and Organization entries are presented.
     expect(nav.getByText("Sites")).toBeTruthy();
-    expect(nav.getByText("Organization")).toBeTruthy();
+    const organizationLink = nav.getByText("Organization");
+    expect(organizationLink).toBeTruthy();
+    expect(organizationLink.closest("a")?.getAttribute("href")).toBe("/organization");
     // Not granted: Audit and Roles entries stay hidden (backend still enforces).
     expect(nav.queryByText("Audit")).toBeNull();
     expect(nav.queryByText("Roles & assignments")).toBeNull();

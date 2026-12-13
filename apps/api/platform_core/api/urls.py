@@ -5,6 +5,7 @@ from platform_core.api.auth import LoginView, LogoutView, SessionView
 from platform_core.api.catalog import PermissionCatalogView
 from platform_core.api.context import ContextView
 from platform_core.api.health import HealthLiveView, HealthReadyView
+from platform_core.api.organization_profile import OrganizationProfileView
 from platform_core.api.roles import RoleListCreateView, RolePermissionUpdateView
 from platform_core.api.sites import SiteListCreateView
 
@@ -15,6 +16,7 @@ urlpatterns = [
     path("auth/logout", LogoutView.as_view(), name="auth-logout"),
     path("auth/session", SessionView.as_view(), name="auth-session"),
     path("context", ContextView.as_view(), name="context"),
+    path("organization/profile", OrganizationProfileView.as_view(), name="organization-profile"),
     path("permissions", PermissionCatalogView.as_view(), name="permission-catalog"),
     path("roles", RoleListCreateView.as_view(), name="role-list-create"),
     path(

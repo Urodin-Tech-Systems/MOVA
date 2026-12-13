@@ -535,3 +535,138 @@ Commit: `35daa84b3f7b3209f3e9317052de7c3e71505149`
   `.next/dev/types/` paths, LF endings with trailing newline). The file
   was excluded from staging and from commit `63bd880`, and its hash was
   re-verified after merge and branch operations.
+
+---
+
+## 2026-12-13 — Increment 1.2 Slice C: Organization Profile Management
+
+Branch: `feature/slice-c-organization-profile`, based on `main`/`origin/main`
+at `965ab7a`. Status at this entry: implemented and verified locally;
+commit, push, pull request, remote CI and merge are **pending** (recorded
+as a follow-up after delivery). `apps/web/next-env.d.ts` (SHA256
+`0F706298...`) and `.codex/` are preserved unstaged and uncommitted.
+
+### Implemented
+
+- Organization profile fields added to the existing `Organization` model
+  (all nullable, so existing records stay valid): `organization_type`
+  (central neutral catalogue in `organizations/models.py`),\n  `registration_number`, `email`, `phone`, `address_line1/2`, `city`,
+  `region`, `postal_code`, `country`, `timezone`, `base_currency`,
+  `fiscal_year_start_month`, `locale`. Validation: email format,
+  ISO 3166-1 alpha-2 country, ISO 4217 currency, IANA timezone,
+  fiscal month 1-12, controlled organization type, international phone
+  pattern, locale pattern; matching DB check constraints for country,
+  currency and fiscal month. No country/currency/timezone defaults are
+  imposed. Migration `organizations.0002` (additive only).
+- API: `GET`/`PATCH /api/v1/organization/profile`. The target
+  organization comes only from verified server-side context
+  (middleware membership resolution + `HasActionPermission`); body
+  identifiers are never trusted and the writable serializer is an
+  explicit allow-list, so `id`/`tenant`/`code`/`status`/timestamps
+  cannot change (tampering test included). Platform fields are returned
+  read-only; no tenant identifier is exposed.
+- Permissions: new sensitive `organization.update`
+  (`requires_organization=True`) in the existing registry;
+  `organization.read` already existed. Migration `authorization.0004`
+  seeds the permission and grants it only to system owner/admin roles.
+  Member (read-only) roles do not receive it.
+- Audit/outbox: a successful change writes the profile update, an
+  `organization.profile.updated` audit event (before/after containing
+  only fields that actually changed) and an
+  `organization.profile.updated` outbox event in one transaction.
+  No-op submissions write nothing; an outbox failure rolls back the
+  profile and audit changes (tested).
+- Frontend: `/organization` page (identity, contact, address,
+  localization, financial sections; loading, empty/unconfigured, error
+  with retry, validation, save-in-progress and success states;
+  read-only without `organization.update`), same-origin API client
+  with CSRF and server-supplied context selectors, stale-data clearing
+  on context switch, and a permission-aware Organization navigation
+  entry in the shell.
+
+### Migration defect found and fixed
+
+`authorization.0004` initially failed on PostgreSQL with "cannot ALTER
+TABLE role_permissions because it has pending trigger events" when
+restoring FORCE ROW LEVEL SECURITY after inserting grants in the same
+transaction. The migration keeps its atomicity: instead of making it
+non-atomic, it runs `SET CONSTRAINTS ALL IMMEDIATE` to flush pending
+deferred FK trigger events before restoring FORCE. FORCE RLS is
+therefore never weakened, and the seed operations remain idempotent
+(`update_or_create` / `get_or_create`).
+
+### Verification executed (local, 2026-12-13)
+
+- Backend: `ruff check apps/api tests` passed; Django `check` passed;
+  `makemigrations --check --dry-run` no changes; OpenAPI
+  `spectacular --validate` passed.
+- Backend tests: 72 passed in chunked runs (13 unit + 21 integration +
+  11 authorization API + 27 Slice C profile tests). The Slice C suite
+  covers GET/PATCH success, partial update, clearing validated fields
+  with empty strings, read-vs-update permission denial, inactive
+  membership, missing context, cross-organization and cross-tenant
+  denial, tampered identifiers, 13 invalid-value cases, no-op
+  no-audit/no-event, audit before/after, outbox atomicity/rollback,
+  and model validation.
+- PostgreSQL: migrations applied as `mova_migrator` on the local
+  PostgreSQL 16 container; RLS suite 13 passed as `mova_app`
+  (`RUN_RLS_INTEGRATION=1`); clean-database migration from empty
+  verified on a throwaway database (all migrations OK,
+  `roles`/`role_permissions` FORCE RLS confirmed `True`,
+  `organization.update` seeded, profile columns present, throwaway DB
+  dropped); `authorization.0004` reverse to 0003 and reapply to 0004
+  verified on the development database.
+- Frontend: 29 tests passed (5 files, including new organization
+  profile page/client tests and shell navigation), lint passed,
+  typecheck passed, production build passed (routes `/`, `/login`,
+  `/organization`). The build regenerates `next-env.d.ts`; the
+  pre-existing local file was restored byte-for-byte afterwards
+  (SHA256 `0F706298...` re-verified) and remains unstaged.
+- No tests were skipped in these runs; the RLS module was executed
+  (not skipped) because `RUN_RLS_INTEGRATION=1` was set.
+
+### Limitations and next work
+
+- Slice C is not committed, pushed, PR-reviewed, CI-verified remotely
+  or merged yet; do not describe it as released.
+- PATCH requires an explicit organization selector header (the
+  established middleware pattern for non-safe methods); the frontend
+  always sends the server-verified active organization.
+- No screenshots were captured for this increment; the running UI was
+  not exercised against a live seeded backend in this session, so no
+  demonstration imagery is claimed.
+- Next roadmap work after Slice C delivery: organization hierarchy and
+  departments/sites management, then Phase 2 operational modules.
+
+### Portfolio closeout (Slice C milestone)
+
+CV-ready achievement bullets (factual; no external CV/LinkedIn change
+was made):
+
+- Delivered Organization Profile Management for the MOVA Django/Next.js
+  platform: validated profile model and migration, permission-guarded
+  GET/PATCH API resolved from server-verified tenant/organization
+  context, and a responsive permission-aware profile page.
+- Hardened multi-tenant authorization by adding a sensitive
+  `organization.update` permission to the existing registry/role
+  system, granted only to system owner/admin roles via an idempotent,
+  reversible seed migration.
+- Ensured auditable configuration changes: changed-fields-only
+  before/after audit events and transactional outbox publication in
+  the same database transaction, with no events for no-op updates.
+- Diagnosed and fixed a PostgreSQL migration failure caused by pending
+  deferred FK trigger events blocking FORCE ROW LEVEL SECURITY
+  restoration, preserving migration atomicity.
+- Verified with 72 backend tests, 13 real-PostgreSQL RLS tests, 29
+  frontend tests, lint/typecheck/build, OpenAPI validation and a
+  clean-database migration run.
+
+GitHub presentation assessment (recommendation only; no setting was
+changed): the repository is public under Urodin-Tech-Systems by owner
+decision. Suggested description: "MOVA — multi-tenant operations
+platform (Django + PostgreSQL RLS + Next.js) by Urodin Tech Systems."
+Suggested topics: `django`, `postgresql`, `multi-tenant`, `nextjs`,
+`row-level-security`, `modular-monolith`. Genuine screenshots should be
+added only after capturing the running application shell/profile page
+with demo data; none are claimed now. A LinkedIn/pinned-repository
+update is reasonable only after the Slice C PR merges with green CI.
