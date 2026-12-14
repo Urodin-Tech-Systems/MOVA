@@ -27,12 +27,8 @@ def access_data(db):
     )
     owner = User.objects.create_user(email="owner@mova.local", password="test-pass")
     member = User.objects.create_user(email="member@mova.local", password="test-pass")
-    owner_membership = TenantMembership.objects.create(
-        tenant=tenant, user=owner, role="owner"
-    )
-    member_membership = TenantMembership.objects.create(
-        tenant=tenant, user=member, role="member"
-    )
+    owner_membership = TenantMembership.objects.create(tenant=tenant, user=owner, role="owner")
+    member_membership = TenantMembership.objects.create(tenant=tenant, user=member, role="member")
     OrganizationMembership.objects.create(
         tenant=tenant, organization=organization, user=owner, role="owner"
     )
@@ -118,13 +114,47 @@ def test_owner_can_create_role_and_update_permissions(client, access_data):
         tenant=access_data["tenant"], action="authorization.role.create"
     ).exists()
 
+    # D2 (ADR-034): adding a sensitive permission is Tier-2 maker-checker.
     response = client.post(
         f"/api/v1/roles/{role_id}/permissions",
-        data={"permission_codes": ["organization.site.read", "organization.site.create"]},
+        data={
+            "permission_codes": ["organization.site.read", "organization.site.create"],
+            "reason": "Site administrators need create access.",
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 202
+    change_id = response.json()["id"]
+    assert RolePermission.objects.filter(role_id=role_id).count() == 1
+    # Maker cannot approve their own proposal.
+    response = client.post(
+        f"/api/v1/authorization/governance-changes/{change_id}/approve",
+        data={},
+        content_type="application/json",
+    )
+    assert response.status_code == 403
+    # An independent checker holding the same authority approves.
+    checker = User.objects.create_user(email="checker@mova.local", password="test-pass")
+    checker_membership = TenantMembership.objects.create(
+        tenant=access_data["tenant"], user=checker, role="owner"
+    )
+    ensure_assignment(
+        access_data["tenant"],
+        checker_membership,
+        access_data["roles"]["owner"],
+        scope_type="tenant",
+    )
+    client.force_login(checker)
+    response = client.post(
+        f"/api/v1/authorization/governance-changes/{change_id}/approve",
+        data={},
         content_type="application/json",
     )
     assert response.status_code == 200
-    assert sorted(response.json()["permission_codes"]) == [
+    assert response.json()["status"] == "applied"
+    assert sorted(
+        RolePermission.objects.filter(role_id=role_id).values_list("permission__code", flat=True)
+    ) == [
         "organization.site.create",
         "organization.site.read",
     ]
@@ -316,9 +346,7 @@ def test_role_manage_cannot_escalate_permissions(client, access_data):
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "privilege_escalation_blocked"
     assert set(
-        RolePermission.objects.filter(role=manager_role).values_list(
-            "permission__code", flat=True
-        )
+        RolePermission.objects.filter(role=manager_role).values_list("permission__code", flat=True)
     ) == {"authorization.role.manage", "authorization.role.read"}
 
 

@@ -973,3 +973,13 @@ D1 with rationale recorded there). `GET organization/units` bootstraps a
 missing root via the locked `ensure_root_unit` (relevant only for
 organizations created after the backfill migration; there is no
 organization-create API yet). Not deployed or released.
+
+
+## Increment 1.2-D2 - Unit Scopes + Role Administration (2026-12-14)
+
+Implemented on branch feat/1.2-d2-unit-scopes-role-admin from baseline ea3dd7e (D1 PR #17 merged). D2.1 unit AccessScope with exactly-one-target constraint/unique/idempotent ensure_scope; D2.2 Tier-3 registry inheritance (sensitive none, non-sensitive read read, other manage; manage never grants distinct read codes) with ancestor/subtree evaluation and unit-aware anti-escalation; D2.3 versioned sensitive_boundary blocking inherited sensitive reach across boundary with audit path snapshots; D2.4 role/assignment administration + minimal GovernanceChange Tier-2 maker-checker (backend maker!=checker, 409 stale, immediate removals/revocations, system roles immutable, audit+outbox atomic); D2.5 read-only effective-access inspection tagging legacy_delegation grants (ADR-030, D3 owns redesign; no delegation API added/changed); D2.6 /authorization/roles UI + boundary proposal on structure page.
+
+Commands executed and results (2026-12-14 local): ruff passed; manage.py check 0 issues; makemigrations --check no changes; migrate (migrator settings, local PG) applied organizations.0004-0005 + authorization.0006-0008; pytest tests/unit tests/integration -q = 121 passed; RUN_RLS_INTEGRATION=1 pytest tests/security -q = 28 passed 1 skipped (Django-on-PG concurrency variant requires TEST_DATABASE_URL; raw-psycopg concurrent governance tests included in the 28); npm lint/typecheck passed, npm test 41 passed, npm build passed (route /authorization/roles). Browser: real Chrome/CDP against production frontend build + Django dev backend; screenshots docs/implementation/screenshots/roles-*.png, effective-access.png, governance-*.png verified by inspection.
+
+Known limitation: legacy delegation-derived grants remain in evaluation and are tagged legacy_delegation in effective-access output (ADR-030 -> D3). Not deployed/released.
+Migration reversibility verified locally 2026-12-14: migrate organizations 0003 + authorization 0005 (unapply OK), then migrate to latest (reapply OK).

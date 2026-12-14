@@ -17,6 +17,8 @@ export interface OrgUnit {
   name: string;
   unit_type: string;
   status: string;
+  sensitive_boundary?: boolean;
+  version?: number;
   organization_id: string;
   parent_unit_id: string | null;
 }
@@ -50,6 +52,7 @@ export interface UnitRelationship {
 
 export interface OrgMember {
   id: string;
+  membership_id?: string | null;
   email: string;
   full_name: string;
 }

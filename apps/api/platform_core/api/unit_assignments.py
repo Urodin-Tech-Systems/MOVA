@@ -28,6 +28,7 @@ from platform_core.identity.assignment_service import (
 from platform_core.identity.models import (
     OrganizationMembership,
     ReportingLine,
+    TenantMembership,
     UnitAssignment,
     User,
 )
@@ -126,6 +127,7 @@ class ReportingOutSerializer(serializers.Serializer):
 
 class MemberSchema(serializers.Serializer):
     id = serializers.UUIDField()
+    membership_id = serializers.UUIDField(required=False, allow_null=True)
     email = serializers.CharField()
     full_name = serializers.CharField()
 
@@ -311,6 +313,17 @@ class OrganizationMembersView(APIView):
                 [
                     {
                         "id": str(m.user_id),
+                        "membership_id": (
+                            str(tm_id)
+                            if (
+                                tm_id := TenantMembership.objects.filter(
+                                    tenant_id=org.tenant_id, user_id=m.user_id, is_active=True
+                                )
+                                .values_list("id", flat=True)
+                                .first()
+                            )
+                            else None
+                        ),
                         "email": m.user.email,
                         "full_name": m.user.full_name,
                     }

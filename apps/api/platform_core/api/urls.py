@@ -1,12 +1,29 @@
 from django.urls import path
 
-from platform_core.api.assignments import AssignmentListCreateView, AssignmentRevokeView
+from platform_core.api.assignments import (
+    AssignmentListCreateView,
+    AssignmentRevokeView,
+    AssignmentSuspendView,
+)
 from platform_core.api.auth import LoginView, LogoutView, SessionView
 from platform_core.api.catalog import PermissionCatalogView
 from platform_core.api.context import ContextView
+from platform_core.api.governance import (
+    EffectiveAccessView,
+    GovernanceApplyView,
+    GovernanceApproveView,
+    GovernanceCancelView,
+    GovernanceListCreateView,
+    GovernanceRejectView,
+)
 from platform_core.api.health import HealthLiveView, HealthReadyView
 from platform_core.api.organization_profile import OrganizationProfileView
-from platform_core.api.roles import RoleListCreateView, RolePermissionUpdateView
+from platform_core.api.roles import (
+    RoleArchiveView,
+    RoleDetailView,
+    RoleListCreateView,
+    RolePermissionUpdateView,
+)
 from platform_core.api.sites import SiteListCreateView
 from platform_core.api.structure import (
     RelationshipListCreateView,
@@ -35,6 +52,8 @@ urlpatterns = [
     path("organization/profile", OrganizationProfileView.as_view(), name="organization-profile"),
     path("permissions", PermissionCatalogView.as_view(), name="permission-catalog"),
     path("roles", RoleListCreateView.as_view(), name="role-list-create"),
+    path("roles/<uuid:role_id>", RoleDetailView.as_view(), name="role-detail"),
+    path("roles/<uuid:role_id>/archive", RoleArchiveView.as_view(), name="role-archive"),
     path(
         "roles/<uuid:role_id>/permissions",
         RolePermissionUpdateView.as_view(),
@@ -49,6 +68,41 @@ urlpatterns = [
         "assignments/<uuid:assignment_id>/revoke",
         AssignmentRevokeView.as_view(),
         name="assignment-revoke",
+    ),
+    path(
+        "assignments/<uuid:assignment_id>/suspend",
+        AssignmentSuspendView.as_view(),
+        name="assignment-suspend",
+    ),
+    path(
+        "authorization/effective-access",
+        EffectiveAccessView.as_view(),
+        name="effective-access",
+    ),
+    path(
+        "authorization/governance-changes",
+        GovernanceListCreateView.as_view(),
+        name="governance-changes",
+    ),
+    path(
+        "authorization/governance-changes/<uuid:change_id>/approve",
+        GovernanceApproveView.as_view(),
+        name="governance-approve",
+    ),
+    path(
+        "authorization/governance-changes/<uuid:change_id>/reject",
+        GovernanceRejectView.as_view(),
+        name="governance-reject",
+    ),
+    path(
+        "authorization/governance-changes/<uuid:change_id>/cancel",
+        GovernanceCancelView.as_view(),
+        name="governance-cancel",
+    ),
+    path(
+        "authorization/governance-changes/<uuid:change_id>/apply",
+        GovernanceApplyView.as_view(),
+        name="governance-apply",
     ),
     path("sites", SiteListCreateView.as_view(), name="site-list-create"),
     path("organization/unit-types", UnitTypeListView.as_view(), name="unit-types"),

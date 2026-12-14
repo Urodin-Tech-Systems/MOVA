@@ -20,11 +20,11 @@ are planned phases rather than finished features.
 
 ## Current status
 
-The repository is at **Phase 1, Increment 1.2-D1** on branch
-`feature/d1-org-structure` (implemented and verified locally
-2026-12-14; delivery to `main` via pull request pending required CI at
-the time of writing). Slice C merged to `main` via PR #13 (merge commit
-`0708b1b`, 2026-12-13). Nothing is deployed or released.
+The repository is at **Phase 1, Increment 1.2-D2** (implemented and
+verified locally 2026-12-14 on branch `feat/1.2-d2-unit-scopes-role-admin`;
+delivery to `main` via pull request pending required CI at the time of
+writing). D1 merged to `main` via PR #17 (merge commit `ea3dd7e`).
+Nothing is deployed or released.
 
 Implemented and locally verified so far:
 
@@ -51,8 +51,18 @@ Implemented and locally verified so far:
   permissions with PostgreSQL row-level security, audit and outbox
   events, plus a permission-aware structure tree/assignment interface.
 
-Planned (architecture v2.1): unit scopes (next, after D1 merges),
-approval authority/safe delegation, workflow definitions,
+- Unit Scopes + Role Administration (Increment 1.2-D2): generalised unit
+  `AccessScope` kind with exactly-one-target constraints, Tier-3
+  per-permission inheritance (`none`/`read`/`manage` from the platform
+  registry), versioned sensitive boundaries blocking inherited sensitive
+  reach, organisation role administration with Tier-2 maker-checker
+  governance for sensitive changes (immediate revocation/narrowing),
+  read-only effective-access inspection (legacy ADR-030 delegation grants
+  tagged, redesign deferred to D3), PostgreSQL RLS, audit/outbox, and a
+  permission-aware roles UI with real-browser verification.
+
+Planned (architecture v2.1):
+approval authority/safe delegation (next, D3), workflow definitions,
 then Projects & Grants, Procurement, Inventory, Finance foundations,
 People/Leave, Timesheets & Effort Allocation, Travel/Fleet/Assets, and
 Payroll as a future domain; plus offline synchronization and reporting.

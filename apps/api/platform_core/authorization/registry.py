@@ -14,10 +14,30 @@ class PermissionDefinition:
     requires_organization: bool = False
     is_platform: bool = False
     is_sensitive: bool = False
+    inheritance: str | None = None  # Tier-3 classification (ADR-029/034)
+
+    def __post_init__(self) -> None:
+        if self.inheritance is None:
+            object.__setattr__(self, "inheritance", classify_inheritance(self))
 
     @property
     def is_read_only(self) -> bool:
         return self.code.endswith(".read")
+
+
+def classify_inheritance(definition: PermissionDefinition) -> str:
+    """Tier-3 inheritance policy (ADR-029; PO decision 2026-12-14).
+
+    Sensitive -> ``none``; non-sensitive read -> ``read``; other
+    non-sensitive -> ``manage``. ``manage`` permits descendant inheritance
+    for manage-class codes only; it does not grant distinct read codes.
+    Organisation administrators can never edit this classification.
+    """
+    if definition.is_sensitive or definition.is_platform:
+        return "none"
+    if definition.code.endswith(".read"):
+        return "read"
+    return "manage"
 
 
 PERMISSIONS: dict[str, PermissionDefinition] = {

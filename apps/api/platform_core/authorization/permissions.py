@@ -60,6 +60,11 @@ class HasActionPermission(BasePermission):
             return False
 
         with tenant_context(tenant.id, organization.id if organization else None):
+            # Server-resolved target unit (ADR-029): a view may declare
+            # ``target_unit_resolver(request)`` returning the unit derived
+            # from the fetched domain record -- never a client scope.
+            resolver = getattr(view, "target_unit_resolver", None)
+            target_unit = resolver(request) if callable(resolver) else None
             decision = evaluate_authorization(
                 user=request.user,
                 permission_code=action,
@@ -67,5 +72,6 @@ class HasActionPermission(BasePermission):
                 organization=organization,
                 membership=getattr(request, "tenant_membership", None),
                 organization_membership=getattr(request, "organization_membership", None),
+                target_unit=target_unit,
             )
         return decision.allowed

@@ -220,9 +220,10 @@ def move_unit(*, organization, actor, unit, parent_unit, effective_at=None, reas
     _validate_parent(organization, parent_unit, unit.id, effective_at)
     # Tier-2 guard re-checked after the lock: the subtree may have grown
     # since any caller-side pre-check.
-    if len(subtree_ids(unit.id, organization.id, effective_at)) > LARGE_SUBTREE_THRESHOLD and not (
-        reason or ""
-    ).strip():
+    if (
+        len(subtree_ids(unit.id, organization.id, effective_at)) > LARGE_SUBTREE_THRESHOLD
+        and not (reason or "").strip()
+    ):
         raise ValueError("A reason is required to move a large subtree (Tier-2).")
     if parent_unit is not None and not parent_unit.unit_type.can_contain:
         raise ValueError("Parent unit type cannot contain children.")
@@ -304,6 +305,8 @@ def tree_as_at(*, organization, at=None):
             "name": unit.name,
             "unit_type": unit.unit_type.code,
             "status": unit.status,
+            "sensitive_boundary": unit.sensitive_boundary,
+            "version": unit.version,
             "children": [node(cid, seen | {cid}) for cid in children],
         }
 
