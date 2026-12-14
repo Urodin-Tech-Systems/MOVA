@@ -334,6 +334,18 @@ def test_service_concurrent_opposing_moves_on_postgresql():
         tenant=tenant, name=f"Svc Org {suffix}", code=f"SVC{suffix}"
     )
     org_id, tenant_id = organization.id, tenant.id
+    # Reseed the platform unit-type catalogue: transaction=True tests in
+    # the same session flush migration-seeded rows at teardown (and
+    # ensure_root_unit looks up "legal_entity"). Order-independent setup;
+    # the concurrency behaviour under test is unchanged.
+    for _code, _label in [
+        ("legal_entity", "Legal entity"), ("division", "Division"),
+        ("department", "Department"), ("unit", "Unit"), ("region", "Region"),
+        ("district", "District"), ("branch", "Branch"), ("site", "Site"),
+        ("warehouse", "Warehouse"), ("cost_centre", "Cost centre"),
+        ("project", "Project (interim)"),
+    ]:
+        UnitType.objects.get_or_create(code=_code, defaults={"label": _label})
     dept = UnitType.objects.get(code="department")
     with tenant_context(tenant_id, org_id):
         root = ensure_root_unit(organization)

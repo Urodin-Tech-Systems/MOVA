@@ -143,6 +143,8 @@ class AssignmentListCreateView(APIView):
         self.required_action = (
             ACTION_ASSIGNMENT_MANAGE if request.method == "POST" else ACTION_ASSIGNMENT_READ
         )
+        # D3.1: assignment creation is a management action -- direct only.
+        self.direct_authorization_only = request.method != "GET"
         super().initial(request, *args, **kwargs)
 
     @extend_schema(
@@ -470,6 +472,7 @@ def _transition(request, assignment_id, verb):
 class AssignmentRevokeView(APIView):
     permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
     required_action = ACTION_ASSIGNMENT_MANAGE
+    direct_authorization_only = True
 
     @extend_schema(
         tags=["authorization"],
@@ -484,6 +487,7 @@ class AssignmentRevokeView(APIView):
 class AssignmentSuspendView(APIView):
     permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
     required_action = ACTION_ASSIGNMENT_MANAGE
+    direct_authorization_only = True
 
     @extend_schema(
         tags=["authorization"],

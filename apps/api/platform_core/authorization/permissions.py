@@ -65,6 +65,10 @@ class HasActionPermission(BasePermission):
             # from the fetched domain record -- never a client scope.
             resolver = getattr(view, "target_unit_resolver", None)
             target_unit = resolver(request) if callable(resolver) else None
+            # D3.1: governance/role-management views set
+            # ``direct_authorization_only`` so legacy delegation-derived
+            # grants can never confer management authority.
+            include_delegation = not getattr(view, "direct_authorization_only", False)
             decision = evaluate_authorization(
                 user=request.user,
                 permission_code=action,
@@ -73,5 +77,6 @@ class HasActionPermission(BasePermission):
                 membership=getattr(request, "tenant_membership", None),
                 organization_membership=getattr(request, "organization_membership", None),
                 target_unit=target_unit,
+                include_delegation=include_delegation,
             )
         return decision.allowed

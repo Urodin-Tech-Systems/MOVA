@@ -231,6 +231,8 @@ def _actor_memberships(user, tenant, organization):
 
 
 def checker_authorized(change, actor, target_unit=None) -> bool:
+    # D3.1: a Tier-2 checker must hold the manage permission directly;
+    # legacy delegation-derived grants never confer checker authority.
     code = MANAGE_PERMISSION_BY_TYPE.get(change.change_type, "")
     if not code:
         return False
@@ -244,6 +246,7 @@ def checker_authorized(change, actor, target_unit=None) -> bool:
         membership=membership,
         organization_membership=org_membership,
         target_unit=target_unit,
+        include_delegation=False,
     ).allowed
 
 

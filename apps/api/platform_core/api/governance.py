@@ -102,6 +102,8 @@ class GovernanceListCreateView(APIView):
             self.required_action = MANAGE_PERMISSION_BY_TYPE.get(change_type)
         else:
             self.required_action = ACTION_ASSIGNMENT_READ
+        # D3.1: proposing Tier-2 changes is a management action -- direct only.
+        self.direct_authorization_only = request.method != "GET"
         super().initial(request, *args, **kwargs)
 
     @extend_schema(
@@ -203,100 +205,163 @@ class GovernanceDecisionSerializer(serializers.Serializer):
     expected_version = serializers.IntegerField(required=False, allow_null=True)
 
 
+def _audit_outbox(request, change, action, event_type):
+    record_audit_event(
+        tenant=request.tenant,
+        actor=request.user,
+        action=action,
+        target_type="governance_change",
+        target_id=change.id,
+        after=serialize_change(change),
+        correlation_id=getattr(request, "correlation_id", ""),
+        source="governance",
+    )
+    enqueue_event(
+        tenant=request.tenant,
+        event_type=event_type,
+        aggregate_type="governance_change",
+        aggregate_id=change.id,
+        payload=serialize_change(change),
+        correlation_id=getattr(request, "correlation_id", ""),
+    )
+
+
+def _mark_apply_failed(request, change_id, exc):
+    """APPROVED -> APPLY_FAILED under lock; never overwrites a decided
+    terminal state (e.g. APPLIED by a concurrent applier)."""
+    with transaction.atomic():
+        locked = (
+            GovernanceChange.objects.select_for_update()
+            .filter(id=change_id, tenant=request.tenant)
+            .first()
+        )
+        if locked is None or locked.status != GovernanceChange.Status.APPROVED:
+            return locked
+        locked.status = GovernanceChange.Status.APPLY_FAILED
+        locked.failure_reason = f"{exc.code}: {exc.message}"
+        locked.version += 1
+        locked.save(update_fields=["status", "failure_reason", "version", "updated_at"])
+        return locked
+
+
+def _mark_applied(request, change_id):
+    """APPROVED -> APPLIED under lock with audit+outbox in the same atomic
+    block. Returns (change, transitioned). If a concurrent applier already
+    applied, returns the current row with transitioned=False (idempotent)."""
+    with transaction.atomic():
+        locked = (
+            GovernanceChange.objects.select_for_update()
+            .filter(id=change_id, tenant=request.tenant)
+            .first()
+        )
+        if locked is None or locked.status != GovernanceChange.Status.APPROVED:
+            return locked, False
+        locked.status = GovernanceChange.Status.APPLIED
+        locked.applied_at = timezone.now()
+        locked.version += 1
+        locked.save(update_fields=["status", "applied_at", "version", "updated_at"])
+        _audit_outbox(
+            request, locked, "authorization.governance.apply", "authorization.governance.applied"
+        )
+        return locked, True
+
+
+def _apply_and_settle(request, change):
+    """Apply an APPROVED change and settle its terminal state.
+
+    Returns a Response on failure/already-settled, or the settled
+    GovernanceChange on success.
+    """
+    try:
+        apply_change(change, request.user)
+    except GovernanceError as exc:
+        settled = _mark_apply_failed(request, change.id, exc)
+        if settled is not None and settled.status == GovernanceChange.Status.APPLIED:
+            return Response(serialize_change(settled))
+        return _error(exc.code, exc.message, exc.status)
+    applied, transitioned = _mark_applied(request, change.id)
+    if applied is None:
+        return _error("not_found", "Governance change not found.", status.HTTP_404_NOT_FOUND)
+    if not transitioned and applied.status != GovernanceChange.Status.APPLIED:
+        return _error(
+            "invalid_state", "Change was already settled by a concurrent request.",
+            status.HTTP_409_CONFLICT,
+        )
+    return applied
+
+
 def _decide(request, change_id, verb):
     with tenant_context(
         request.tenant.id, request.organization.id if request.organization else None
     ):
-        change = GovernanceChange.objects.filter(id=change_id, tenant=request.tenant).first()
-        if change is None:
+        # Existence/tenant scoping only; every state/version decision below
+        # is re-made on the locked row (D3.1).
+        exists = GovernanceChange.objects.filter(id=change_id, tenant=request.tenant).exists()
+        if not exists:
             return _error("not_found", "Governance change not found.", status.HTTP_404_NOT_FOUND)
-        manage_code = MANAGE_PERMISSION_BY_TYPE.get(change.change_type, "")
-        # Re-evaluate the checker's own authority for this change type.
-        membership = getattr(request, "tenant_membership", None)
-        org_membership = getattr(request, "organization_membership", None)
-        if change.organization_id and (
-            org_membership is None
-            or str(org_membership.organization_id) != str(change.organization_id)
-        ):
-            org_membership = (
-                organization_membership_for(
-                    user=request.user, tenant=request.tenant, organization=change.organization
-                )
-                if change.organization
-                else None
-            )
-        decision = evaluate_authorization(
-            user=request.user,
-            permission_code=manage_code,
-            tenant=request.tenant,
-            organization=change.organization,
-            membership=membership,
-            organization_membership=org_membership,
-        )
-        if not decision.allowed:
-            return _error(
-                "permission_denied",
-                "You do not hold the required manage permission.",
-                status.HTTP_403_FORBIDDEN,
-            )
         serializer = GovernanceDecisionSerializer(data=request.data or {})
         serializer.is_valid(raise_exception=True)
         expected = serializer.validated_data.get("expected_version")
-        if expected is not None and expected != change.version:
-            return _error(
-                "version_conflict",
-                "Governance change was modified concurrently.",
-                status.HTTP_409_CONFLICT,
+        with transaction.atomic():
+            change = (
+                GovernanceChange.objects.select_for_update()
+                .filter(id=change_id, tenant=request.tenant)
+                .first()
             )
-        if verb == "cancel":
-            if str(change.maker_id) != str(request.user.id):
+            if change is None:
                 return _error(
-                    "forbidden", "Only the maker can cancel a proposal.", status.HTTP_403_FORBIDDEN
+                    "not_found", "Governance change not found.", status.HTTP_404_NOT_FOUND
                 )
-            if change.status != GovernanceChange.Status.PENDING:
+            if expected is not None and expected != change.version:
                 return _error(
-                    "invalid_state",
-                    "Only pending proposals can be cancelled.",
+                    "version_conflict",
+                    "Governance change was modified concurrently.",
                     status.HTTP_409_CONFLICT,
                 )
-            with transaction.atomic():
+            if verb == "cancel":
+                if str(change.maker_id) != str(request.user.id):
+                    return _error(
+                        "forbidden", "Only the maker can cancel a proposal.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
+                if change.status != GovernanceChange.Status.PENDING:
+                    return _error(
+                        "invalid_state", "Only pending proposals can be cancelled.",
+                        status.HTTP_409_CONFLICT,
+                    )
                 change.status = GovernanceChange.Status.CANCELLED
                 change.version += 1
                 change.save(update_fields=["status", "version", "updated_at"])
-                record_audit_event(
-                    tenant=request.tenant,
-                    actor=request.user,
-                    action="authorization.governance.cancel",
-                    target_type="governance_change",
-                    target_id=change.id,
-                    after=serialize_change(change),
-                    correlation_id=getattr(request, "correlation_id", ""),
-                    source="governance",
+                _audit_outbox(
+                    request, change, "authorization.governance.cancel",
+                    "authorization.governance.cancelled",
                 )
-                enqueue_event(
-                    tenant=request.tenant,
-                    event_type="authorization.governance.cancelled",
-                    aggregate_type="governance_change",
-                    aggregate_id=change.id,
-                    payload=serialize_change(change),
-                    correlation_id=getattr(request, "correlation_id", ""),
+                return Response(serialize_change(change))
+            # approve / reject: maker-checker separation, direct authority only.
+            if str(change.maker_id) == str(request.user.id):
+                return _error(
+                    "maker_checker_violation",
+                    "The maker cannot approve or reject their own proposal.",
+                    status.HTTP_403_FORBIDDEN,
                 )
-            return Response(serialize_change(change))
-        # approve / reject require separation of duties
-        if str(change.maker_id) == str(request.user.id):
-            return _error(
-                "maker_checker_violation",
-                "The maker cannot approve or reject their own proposal.",
-                status.HTTP_403_FORBIDDEN,
-            )
-        if verb == "reject":
             if change.status != GovernanceChange.Status.PENDING:
                 return _error(
                     "invalid_state",
-                    "Only pending proposals can be rejected.",
+                    f"Change in state '{change.status}' cannot be decided again.",
                     status.HTTP_409_CONFLICT,
                 )
-            with transaction.atomic():
+            target_unit = None
+            if change.change_type == GovernanceChange.ChangeType.SENSITIVE_BOUNDARY:
+                target_unit = OrganizationalUnit.objects.filter(
+                    id=(change.after or {}).get("unit_id")
+                ).first()
+            if not checker_authorized(change, request.user, target_unit=target_unit):
+                return _error(
+                    "permission_denied",
+                    "Checker lacks the required manage permission.",
+                    status.HTTP_403_FORBIDDEN,
+                )
+            if verb == "reject":
                 change.status = GovernanceChange.Status.REJECTED
                 change.checker = request.user
                 change.decided_at = timezone.now()
@@ -304,114 +369,30 @@ def _decide(request, change_id, verb):
                 change.save(
                     update_fields=["status", "checker", "decided_at", "version", "updated_at"]
                 )
-                record_audit_event(
-                    tenant=request.tenant,
-                    actor=request.user,
-                    action="authorization.governance.reject",
-                    target_type="governance_change",
-                    target_id=change.id,
-                    after=serialize_change(change),
-                    correlation_id=getattr(request, "correlation_id", ""),
-                    source="governance",
+                _audit_outbox(
+                    request, change, "authorization.governance.reject",
+                    "authorization.governance.rejected",
                 )
-                enqueue_event(
-                    tenant=request.tenant,
-                    event_type="authorization.governance.rejected",
-                    aggregate_type="governance_change",
-                    aggregate_id=change.id,
-                    payload=serialize_change(change),
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
-            return Response(serialize_change(change))
-        # approve
-        if change.status not in (GovernanceChange.Status.PENDING, GovernanceChange.Status.APPROVED):
-            return _error(
-                "invalid_state",
-                "Change cannot be approved in its current state.",
-                status.HTTP_409_CONFLICT,
+                return Response(serialize_change(change))
+            # approve: PENDING -> APPROVED (exactly once; re-approval rejected
+            # by the locked status check above).
+            change.status = GovernanceChange.Status.APPROVED
+            change.checker = request.user
+            change.decided_at = timezone.now()
+            change.version += 1
+            change.save(update_fields=["status", "checker", "decided_at", "version", "updated_at"])
+            _audit_outbox(
+                request, change, "authorization.governance.approve",
+                "authorization.governance.approved",
             )
-        target_unit = None
-        if change.change_type == GovernanceChange.ChangeType.SENSITIVE_BOUNDARY:
-            target_unit = OrganizationalUnit.objects.filter(
-                id=(change.after or {}).get("unit_id")
-            ).first()
-            if not checker_authorized(change, request.user, target_unit=target_unit):
-                return _error(
-                    "permission_denied",
-                    "Checker lacks structure management authority.",
-                    status.HTTP_403_FORBIDDEN,
-                )
-        elif not checker_authorized(change, request.user):
-            return _error(
-                "permission_denied",
-                "Checker lacks the required manage permission.",
-                status.HTTP_403_FORBIDDEN,
-            )
-        with transaction.atomic():
-            locked = GovernanceChange.objects.select_for_update().get(id=change.id)
-            locked.status = GovernanceChange.Status.APPROVED
-            locked.checker = request.user
-            locked.decided_at = timezone.now()
-            locked.version += 1
-            locked.save(update_fields=["status", "checker", "decided_at", "version", "updated_at"])
-            change = locked
-        now = timezone.now()
-        if change.effective_at and change.effective_at > now:
-            record_audit_event(
-                tenant=request.tenant,
-                actor=request.user,
-                action="authorization.governance.approve",
-                target_type="governance_change",
-                target_id=change.id,
-                after=serialize_change(change),
-                correlation_id=getattr(request, "correlation_id", ""),
-                source="governance",
-            )
-            enqueue_event(
-                tenant=request.tenant,
-                event_type="authorization.governance.approved",
-                aggregate_type="governance_change",
-                aggregate_id=change.id,
-                payload=serialize_change(change),
-                correlation_id=getattr(request, "correlation_id", ""),
-            )
-            return Response(serialize_change(change))
-        try:
-            apply_change(change, request.user)
-        except GovernanceError as exc:
-            with transaction.atomic():
-                failed = GovernanceChange.objects.get(id=change.id)
-                failed.status = GovernanceChange.Status.APPLY_FAILED
-                failed.failure_reason = f"{exc.code}: {exc.message}"
-                failed.version += 1
-                failed.save(update_fields=["status", "failure_reason", "version", "updated_at"])
-            return _error(exc.code, exc.message, exc.status)
-        with transaction.atomic():
-            applied = GovernanceChange.objects.get(id=change.id)
-            applied.status = GovernanceChange.Status.APPLIED
-            applied.applied_at = timezone.now()
-            applied.version += 1
-            applied.save(update_fields=["status", "applied_at", "version", "updated_at"])
-            record_audit_event(
-                tenant=request.tenant,
-                actor=request.user,
-                action="authorization.governance.apply",
-                target_type="governance_change",
-                target_id=change.id,
-                after=serialize_change(applied),
-                correlation_id=getattr(request, "correlation_id", ""),
-                source="governance",
-            )
-            enqueue_event(
-                tenant=request.tenant,
-                event_type="authorization.governance.applied",
-                aggregate_type="governance_change",
-                aggregate_id=change.id,
-                payload=serialize_change(applied),
-                correlation_id=getattr(request, "correlation_id", ""),
-            )
-            change = applied
-        return Response(serialize_change(change))
+            approved_change = change
+        # Apply outside the decision transaction (apply_change locks again).
+        if approved_change.effective_at and approved_change.effective_at > timezone.now():
+            return Response(serialize_change(approved_change))
+        settled = _apply_and_settle(request, approved_change)
+        if isinstance(settled, Response):
+            return settled
+        return Response(serialize_change(settled))
 
 
 class GovernanceApproveView(APIView):
@@ -485,24 +466,10 @@ class GovernanceApplyView(APIView):
                     "You lack the required manage permission.",
                     status.HTTP_403_FORBIDDEN,
                 )
-            try:
-                apply_change(change, request.user)
-            except GovernanceError as exc:
-                with transaction.atomic():
-                    failed = GovernanceChange.objects.get(id=change.id)
-                    failed.status = GovernanceChange.Status.APPLY_FAILED
-                    failed.failure_reason = f"{exc.code}: {exc.message}"
-                    failed.version += 1
-                    failed.save(update_fields=["status", "failure_reason", "version", "updated_at"])
-                return _error(exc.code, exc.message, exc.status)
-            with transaction.atomic():
-                applied = GovernanceChange.objects.get(id=change.id)
-                applied.status = GovernanceChange.Status.APPLIED
-                applied.applied_at = timezone.now()
-                applied.version += 1
-                applied.save(update_fields=["status", "applied_at", "version", "updated_at"])
-                change = applied
-            return Response(serialize_change(change))
+            settled = _apply_and_settle(request, change)
+            if isinstance(settled, Response):
+                return settled
+            return Response(serialize_change(settled))
 
 
 class EffectiveAccessSchema(serializers.Serializer):
@@ -592,6 +559,9 @@ class EffectiveAccessView(APIView):
                         organization=None,
                         membership=actor_membership,
                         organization_membership=None,
+                        # D3.1: widening visibility beyond the actor's own
+                        # organization requires a direct tenant-scope grant.
+                        include_delegation=False,
                     )
                     if not tenant_check.allowed and actor_org_membership is None:
                         return _error(

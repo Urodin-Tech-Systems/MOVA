@@ -288,9 +288,17 @@ def evaluate_authorization(
     organization_membership=None,
     now=None,
     target_unit=None,
+    include_delegation: bool = True,
 ) -> AuthorizationDecision:
     """target_unit must be server-resolved from the domain record; never
-    a client-supplied scope target (ADR-029)."""
+    a client-supplied scope target (ADR-029).
+
+    ``include_delegation=False`` (D3.1) excludes legacy delegation-derived
+    grants: governance/role-management authority must come from direct (or
+    legitimately inherited direct) assignments only. The legacy evaluator
+    path itself is preserved for backward compatibility pending D3's
+    DelegationGrant redesign (ADR-030).
+    """
     now = now or timezone.now()
     definition = PERMISSIONS.get(permission_code)
     if definition is None:
@@ -321,6 +329,7 @@ def evaluate_authorization(
         user=user,
         now=now,
         target_unit=target_unit,
+        include_delegation=include_delegation,
     )
     matching = grants.get(permission_code, [])
     target_id = str(target_unit.id) if target_unit is not None else ""
@@ -359,6 +368,7 @@ def granted_tenant_permission_codes(
     organization_membership=None,
     now=None,
     target_unit=None,
+    include_delegation: bool = True,
 ) -> set:
     if user is None or not getattr(user, "is_authenticated", False):
         return set()
@@ -373,6 +383,7 @@ def granted_tenant_permission_codes(
         user=user,
         now=now,
         target_unit=target_unit,
+        include_delegation=include_delegation,
     )
     return set(grants)
 
@@ -508,6 +519,7 @@ def user_has_action(
     membership=None,
     organization_membership=None,
     target_unit=None,
+    include_delegation: bool = True,
 ) -> bool:
     return evaluate_authorization(
         user=user,
@@ -517,6 +529,7 @@ def user_has_action(
         membership=membership,
         organization_membership=organization_membership,
         target_unit=target_unit,
+        include_delegation=include_delegation,
     ).allowed
 
 
