@@ -119,6 +119,8 @@ class RoleListCreateView(APIView):
 
     def initial(self, request, *args, **kwargs):
         self.required_action = ACTION_ROLE_MANAGE if request.method == "POST" else ACTION_ROLE_READ
+        # D3.1: role creation is a management action -- direct grants only.
+        self.direct_authorization_only = request.method != "GET"
         super().initial(request, *args, **kwargs)
 
     @extend_schema(
@@ -277,6 +279,7 @@ class RolePatchSerializer(serializers.Serializer):
 class RoleDetailView(APIView):
     permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
     required_action = ACTION_ROLE_MANAGE
+    direct_authorization_only = True
 
     @extend_schema(
         tags=["authorization"],
@@ -291,62 +294,69 @@ class RoleDetailView(APIView):
         with tenant_context(
             request.tenant.id, request.organization.id if request.organization else None
         ):
-            role = Role.objects.filter(id=role_id, tenant=request.tenant).first()
-            if role is None:
-                return _err(
-                    "not_found",
-                    "Role was not found in the active tenant.",
-                    status.HTTP_404_NOT_FOUND,
-                )
-            if role.is_system:
-                return _err(
-                    "system_role_immutable",
-                    "System roles are bootstrap-managed and cannot be modified.",
-                    status.HTTP_403_FORBIDDEN,
-                )
-            if data["expected_version"] != role.version:
-                return _err(
-                    "version_conflict", "Role was modified concurrently.", status.HTTP_409_CONFLICT
-                )
-            new_name = data.get("name", role.name)
-            new_desc = data.get("description", role.description)
-            if new_name == role.name and new_desc == role.description:
-                role = (
-                    Role.objects.filter(id=role.id)
-                    .prefetch_related("role_permissions__permission")
-                    .get()
-                )
-                return Response(serialize_role(role))
-            before = serialize_role(role)
             with transaction.atomic():
-                role.name = new_name
-                role.description = new_desc
-                role.version += 1
-                role.save(update_fields=["name", "description", "version", "updated_at"])
                 role = (
-                    Role.objects.filter(id=role.id)
-                    .prefetch_related("role_permissions__permission")
-                    .get()
+                    Role.objects.select_for_update()
+                    .filter(id=role_id, tenant=request.tenant)
+                    .first()
                 )
-                serialized = serialize_role(role)
-                record_audit_event(
-                    tenant=request.tenant,
-                    actor=request.user,
-                    action="authorization.role.update",
-                    target_type="role",
-                    target_id=role.id,
-                    before=before,
-                    after=serialized,
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
-                enqueue_event(
-                    tenant=request.tenant,
-                    event_type="authorization.role.updated",
-                    aggregate_type="role",
-                    aggregate_id=role.id,
-                    payload=serialized,
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
+                if role is None:
+                    return _err(
+                        "not_found",
+                        "Role was not found in the active tenant.",
+                        status.HTTP_404_NOT_FOUND,
+                    )
+                if role.is_system:
+                    return _err(
+                        "system_role_immutable",
+                        "System roles are bootstrap-managed and cannot be modified.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
+                if data["expected_version"] != role.version:
+                    return _err(
+                        "version_conflict",
+                        "Role was modified concurrently.",
+                        status.HTTP_409_CONFLICT,
+                    )
+                new_name = data.get("name", role.name)
+                new_desc = data.get("description", role.description)
+                if new_name == role.name and new_desc == role.description:
+                    role = (
+                        Role.objects.filter(id=role.id)
+                        .prefetch_related("role_permissions__permission")
+                        .get()
+                    )
+                    return Response(serialize_role(role))
+                before = serialize_role(role)
+                with transaction.atomic():
+                    role.name = new_name
+                    role.description = new_desc
+                    role.version += 1
+                    role.save(update_fields=["name", "description", "version", "updated_at"])
+                    role = (
+                        Role.objects.filter(id=role.id)
+                        .prefetch_related("role_permissions__permission")
+                        .get()
+                    )
+                    serialized = serialize_role(role)
+                    record_audit_event(
+                        tenant=request.tenant,
+                        actor=request.user,
+                        action="authorization.role.update",
+                        target_type="role",
+                        target_id=role.id,
+                        before=before,
+                        after=serialized,
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
+                    enqueue_event(
+                        tenant=request.tenant,
+                        event_type="authorization.role.updated",
+                        aggregate_type="role",
+                        aggregate_id=role.id,
+                        payload=serialized,
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
         return Response(serialized)
 
 class RoleArchiveSerializer(serializers.Serializer):
@@ -356,6 +366,7 @@ class RoleArchiveSerializer(serializers.Serializer):
 class RoleArchiveView(APIView):
     permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
     required_action = ACTION_ROLE_MANAGE
+    direct_authorization_only = True
 
     @extend_schema(
         tags=["authorization"], request=RoleArchiveSerializer, responses={200: RoleSchema}
@@ -367,59 +378,66 @@ class RoleArchiveView(APIView):
         with tenant_context(
             request.tenant.id, request.organization.id if request.organization else None
         ):
-            role = Role.objects.filter(id=role_id, tenant=request.tenant).first()
-            if role is None:
-                return _err(
-                    "not_found",
-                    "Role was not found in the active tenant.",
-                    status.HTTP_404_NOT_FOUND,
-                )
-            if role.is_system:
-                return _err(
-                    "system_role_immutable",
-                    "System roles cannot be archived.",
-                    status.HTTP_403_FORBIDDEN,
-                )
-            if expected is not None and expected != role.version:
-                return _err(
-                    "version_conflict", "Role was modified concurrently.", status.HTTP_409_CONFLICT
-                )
-            if role.status == Role.Status.ARCHIVED:
-                role = (
-                    Role.objects.filter(id=role.id)
-                    .prefetch_related("role_permissions__permission")
-                    .get()
-                )
-                return Response(serialize_role(role))
-            before = serialize_role(role)
             with transaction.atomic():
-                role.status = Role.Status.ARCHIVED
-                role.version += 1
-                role.save(update_fields=["status", "version", "updated_at"])
                 role = (
-                    Role.objects.filter(id=role.id)
-                    .prefetch_related("role_permissions__permission")
-                    .get()
+                    Role.objects.select_for_update()
+                    .filter(id=role_id, tenant=request.tenant)
+                    .first()
                 )
-                serialized = serialize_role(role)
-                record_audit_event(
-                    tenant=request.tenant,
-                    actor=request.user,
-                    action="authorization.role.archive",
-                    target_type="role",
-                    target_id=role.id,
-                    before=before,
-                    after=serialized,
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
-                enqueue_event(
-                    tenant=request.tenant,
-                    event_type="authorization.role.archived",
-                    aggregate_type="role",
-                    aggregate_id=role.id,
-                    payload=serialized,
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
+                if role is None:
+                    return _err(
+                        "not_found",
+                        "Role was not found in the active tenant.",
+                        status.HTTP_404_NOT_FOUND,
+                    )
+                if role.is_system:
+                    return _err(
+                        "system_role_immutable",
+                        "System roles cannot be archived.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
+                if expected is not None and expected != role.version:
+                    return _err(
+                        "version_conflict",
+                        "Role was modified concurrently.",
+                        status.HTTP_409_CONFLICT,
+                    )
+                if role.status == Role.Status.ARCHIVED:
+                    role = (
+                        Role.objects.filter(id=role.id)
+                        .prefetch_related("role_permissions__permission")
+                        .get()
+                    )
+                    return Response(serialize_role(role))
+                before = serialize_role(role)
+                with transaction.atomic():
+                    role.status = Role.Status.ARCHIVED
+                    role.version += 1
+                    role.save(update_fields=["status", "version", "updated_at"])
+                    role = (
+                        Role.objects.filter(id=role.id)
+                        .prefetch_related("role_permissions__permission")
+                        .get()
+                    )
+                    serialized = serialize_role(role)
+                    record_audit_event(
+                        tenant=request.tenant,
+                        actor=request.user,
+                        action="authorization.role.archive",
+                        target_type="role",
+                        target_id=role.id,
+                        before=before,
+                        after=serialized,
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
+                    enqueue_event(
+                        tenant=request.tenant,
+                        event_type="authorization.role.archived",
+                        aggregate_type="role",
+                        aggregate_id=role.id,
+                        payload=serialized,
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
         return Response(serialized)
 
 
@@ -447,6 +465,7 @@ class RolePermissionUpdateSerializer(serializers.Serializer):
 class RolePermissionUpdateView(APIView):
     permission_classes = [IsAuthenticated, HasTenantContext, HasActionPermission]
     required_action = ACTION_ROLE_MANAGE
+    direct_authorization_only = True
 
     @extend_schema(
         tags=["authorization"],
