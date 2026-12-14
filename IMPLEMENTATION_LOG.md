@@ -848,3 +848,128 @@ object storage, ADR-026 offline sync, ADR-027 deployment profiles remain
 open. Unit-level RLS (ADR-029) and closure table (ADR-033) deferred with
 named revisit triggers. Timesheet/Payroll statutory and donor-rule packs
 require specialist validation before any implementation claim.
+
+---
+
+## 2026-12-14 — Increment 1.2-D1 Organisational Structure Foundation (D1.1–D1.7)
+
+### Objective and starting point
+
+Complete the approved D1 foundation from the actual working tree. Inspection
+found a substantial uncommitted previous-session implementation on branch
+`feature/d1-org-structure` (based on `main` `7e54595`); it was audited file by
+file against the D1 plan, completed where broken, and not recreated. Known
+defects found and fixed in this session: frontend lint failure
+(`react-hooks/set-state-in-effect` on the structure page, refactored to the
+established organization-page pattern with `reloadKey` + cancelled-flag fetch),
+a stray generated `d1-schema.yaml`/`package.json` at repo root (removed,
+untracked scratch), and hardening gaps (below). Protected local items
+preserved unstaged/uncommitted: `apps/web/next-env.d.ts`, `.codex/`.
+
+### Work completed (D1.1–D1.7)
+
+- D1.1: platform-seeded `UnitType` catalogue (11 codes, immutable codes,
+  capability flags); `OrganizationalUnit` with tenant+organization ownership
+  (immutable through the API — PATCH accepts only name/status), unique active
+  code per organization, designated `legal_entity` root (`ROOT`) per
+  organization that cannot be retired or moved, retire-never-delete.
+- D1.2: `UnitPlacement` half-open `[valid_from, valid_to)` edges as sole
+  hierarchy truth (ADR-033, no closure table). Moves are interval-preserving
+  splits (backdated/future-dated safe, history retained). Cycle prevention:
+  recursive-CTE subtree check re-run **after** acquiring a per-organization
+  `pg_advisory_xact_lock` (service hardening added this session: Tier-2
+  large-subtree (>25) reason requirement and root creation are also
+  re-checked/serialized under that lock), plus a PostgreSQL
+  `BEFORE INSERT/UPDATE` cycle-trigger as defence in depth. Traversal via
+  recursive CTE on PostgreSQL, ORM walk elsewhere.
+- D1.3: typed `UnitRelationship` (supports/operates/serves/hosts/funded_by/
+  administratively_attached_to/functional_for) with overlap rejection;
+  proven by test not to affect the tree.
+- D1.4: `Site.home_unit` (tenant/org consistency validated); single
+  deterministic backfill in migration `organizations.0003` — seed types →
+  create one root per organization (+placement) → create `site:<code>` unit
+  per Site (+placement) → link `Site.home_unit` — `get_or_create` on natural
+  keys (idempotent), reverse unlinks and removes only D1-created
+  roots/site-units/types while preserving Site records. `seed_development`
+  follows the same sequence. Existing Site API unchanged except serializing
+  `home_unit_id`.
+- D1.5: effective-dated `UnitAssignment` (member/manager/deputy/acting/
+  functional/operational/project_member-reserved kinds; same user+unit+kind
+  overlap rejected; one primary *member* assignment per user+organization at
+  an instant; at most one manager — and one acting manager — per unit per
+  instant, all checked under the org lock) and `ReportingLine`
+  (solid/dotted, self-report rejected). Reporting lines are never read by
+  authorization code (grep test + behavioral test). Assignments require an
+  active organization membership for the target user.
+- D1.6: permissions `organization.structure.read/.manage`,
+  `organization.unit_assignment.read/.manage` (registry + migration
+  `authorization.0005` granting system owner/admin; read-only system *member*
+  role receives the `.read` codes). FORCE RLS + `mova_app` grants on all five
+  new tables (`organizational_units`, `unit_placements`,
+  `unit_relationships`, `unit_assignments`, `reporting_lines`); `UnitType`
+  is SELECT-only for `mova_app`. Server-resolved context only — client
+  tenant/organization/ownership values are never trusted. Audit
+  before/after + transactional outbox per change, none for no-op PATCH.
+  Endpoints: `GET organization/unit-types|units|structure/tree|unit-relationships|unit-assignments|reporting-lines|members`,
+  `POST organization/units`, `PATCH organization/units/<id>`,
+  `POST organization/units/<id>/move` (Tier-2 reason), assignment
+  create/end, reporting-line create. **No delegation API added** (ADR-030
+  gate preserved); no role/permission inheritance; no unit-level RLS.
+- D1.7: `/organization/structure` page (same-origin proxy, session +
+  CSRF client): as-of-date tree, unit create/edit/move, relationships list,
+  assignments (create/end), reporting lines (create/list); permission-aware
+  presentation only. Nav entry “Structure” gated by
+  `organization.structure.read`.
+
+### Commands executed and results (2026-12-14, local workspace)
+
+```text
+ruff check apps/api tests                         All checks passed
+manage.py check                                    0 issues
+manage.py makemigrations --check --dry-run         No changes detected
+pytest tests/unit tests/integration -q             97 passed (SQLite defaults;
+                                                   includes 25 new D1 tests)
+RUN_RLS_INTEGRATION=1 pytest tests/security -q -rs 20 passed, 1 skipped
+  (skipped = real-service concurrency test, which requires Django itself on
+   PostgreSQL; run separately below)
+TEST_DATABASE_URL=<local PG> pytest                1 passed —
+  test_structure_d1_rls.py::test_service_concurrent_opposing_moves_on_postgresql
+  (genuinely concurrent transactions through structure_service.move_unit:
+   exactly one winner, loser rolled back, tree acyclic)
+manage.py spectacular --validate                   exit 0 (schema generated)
+npm run lint (apps/web)                            passed (after effect fix)
+npm run typecheck                                  passed
+npm run test                                       37 passed (7 files)
+npm run build                                      passed (route /organization/structure)
+PostgreSQL test-DB creation during the PG run also exercised every D1
+migration (incl. RLS + cycle trigger DDL) from an empty database.
+```
+
+### Browser verification (real Chrome; executed, not inferred)
+
+Chrome was driven with Playwright-core against the installed Google Chrome
+(the CUA browser host reported unavailable in this session, so no claim is
+made for it) against the production Next.js build on :3000 and the Django dev
+server on :8000, with the pre-existing local PostgreSQL (started before this
+session; left running). Servers started for this check were stopped afterwards.
+Passed checks: admin login; seeded tree load (root + `site:HQ-01` unit);
+unit create; unit rename; persistence after reload; move under a new parent;
+duplicate-code validation error shown; unit assignment created; reporting
+line created; read-only member viewer sees the tree with no management
+controls and its unit-create POST is denied by the API with 403.
+Genuine full-page screenshots: `docs/implementation/screenshots/structure-admin.png`,
+`structure-after-create.png`, `structure-after-move.png`,
+`structure-validation-error.png`, `structure-assignments.png`,
+`structure-viewer-readonly.png`. A scratch read-only dev user and scratch
+`BROWSER-*` units were used only in the local dev database.
+
+### Remaining limitations / deferred (unchanged scope boundaries)
+
+D2 generalised unit scopes/role inheritance, D3 approval authority and the
+ADR-030 delegation redesign/API, D4 workflow, D5 module activation remain
+planned. Temporal-overlap enforcement is the locked service check (ADR-033
+refinement in the D1 plan; `btree_gist` exclusion constraints rejected for
+D1 with rationale recorded there). `GET organization/units` bootstraps a
+missing root via the locked `ensure_root_unit` (relevant only for
+organizations created after the backfill migration; there is no
+organization-create API yet). Not deployed or released.

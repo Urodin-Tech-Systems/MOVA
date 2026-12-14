@@ -1,4 +1,5 @@
 """Stable action-code and system-role definitions for Increment 1.1."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -50,6 +51,32 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             is_sensitive=True,
         ),
         PermissionDefinition(
+            "organization.structure.read",
+            "organization",
+            "Read organizational structure",
+            requires_organization=True,
+        ),
+        PermissionDefinition(
+            "organization.structure.manage",
+            "organization",
+            "Manage organizational structure",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
+            "organization.unit_assignment.read",
+            "organization",
+            "Read unit assignments",
+            requires_organization=True,
+        ),
+        PermissionDefinition(
+            "organization.unit_assignment.manage",
+            "organization",
+            "Manage unit assignments",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
             "organization.membership.read",
             "organization",
             "Read organization memberships",
@@ -70,9 +97,7 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             "Manage role assignments",
             is_sensitive=True,
         ),
-        PermissionDefinition(
-            "authorization.delegation.read", "authorization", "Read delegations"
-        ),
+        PermissionDefinition("authorization.delegation.read", "authorization", "Read delegations"),
         PermissionDefinition(
             "authorization.delegation.manage",
             "authorization",

@@ -20,10 +20,11 @@ are planned phases rather than finished features.
 
 ## Current status
 
-The repository is at **Phase 1, Increment 1.2 Slice C** (merged to
-`main` via PR #13, merge commit `0708b1b`, 2026-12-13; implementation
-commit `73a9e03`). Slice C passed all required remote CI checks before
-merge. It is merged but not deployed or released.
+The repository is at **Phase 1, Increment 1.2-D1** on branch
+`feature/d1-org-structure` (implemented and verified locally
+2026-12-14; delivery to `main` via pull request pending required CI at
+the time of writing). Slice C merged to `main` via PR #13 (merge commit
+`0708b1b`, 2026-12-13). Nothing is deployed or released.
 
 Implemented and locally verified so far:
 
@@ -39,14 +40,34 @@ Implemented and locally verified so far:
   fields behind `GET`/`PATCH /api/v1/organization/profile`, enforced by
   `organization.read` / `organization.update` permissions, with audit
   history and transactional outbox events for actual changes.
+- Organisational Structure Foundation (Increment 1.2-D1): configurable
+  unit types and units under a designated organization root,
+  effective-dated placements with cycle-safe, concurrency-locked moves
+  that preserve history, typed non-structural relationships,
+  `Site.home_unit` backfilled idempotently from existing Sites,
+  effective-dated unit assignments and reporting lines (reporting lines
+  never grant permissions), all behind new
+  `organization.structure.*` / `organization.unit_assignment.*`
+  permissions with PostgreSQL row-level security, audit and outbox
+  events, plus a permission-aware structure tree/assignment interface.
 
-Planned (architecture v2.1): organisational structure foundation (next),
-unit scopes, approval authority/safe delegation, workflow definitions,
+Planned (architecture v2.1): unit scopes (next, after D1 merges),
+approval authority/safe delegation, workflow definitions,
 then Projects & Grants, Procurement, Inventory, Finance foundations,
 People/Leave, Timesheets & Effort Allocation, Travel/Fleet/Assets, and
 Payroll as a future domain; plus offline synchronization and reporting.
 See `docs/architecture/MODULE-CATALOGUE.md` for the module catalogue. See
 `docs/implementation/ROADMAP.md` for the phased plan.
+
+Verification performed for D1 (locally): 97 backend
+unit/integration tests, 20 PostgreSQL RLS/security tests plus a
+genuinely concurrent opposing-moves test against the real service on
+PostgreSQL, 37 frontend tests, frontend lint/typecheck/production
+build, Ruff, Django and migration-drift checks, OpenAPI validation,
+and real-Chrome browser verification of the running application
+(create/edit/move units, validation errors, assignments, reporting
+lines, persistence after reload, and read-only permission denial;
+genuine screenshots under `docs/implementation/screenshots/`).
 
 Verification performed for Slice C: locally, 72 backend
 unit/integration tests, 13 PostgreSQL RLS tests against the real
