@@ -270,6 +270,11 @@ class OrganizationalUnit(models.Model):
     code = models.CharField(max_length=64)
     name = models.CharField(max_length=255)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.ACTIVE)
+    # ADR-029 sensitive boundary (D2): blocks *inherited* sensitive reach
+    # crossing this unit. Changes are Tier-2 (ADR-034); current value alone
+    # is not historical evidence -- audit snapshots capture path state.
+    sensitive_boundary = models.BooleanField(default=False, db_default=False)
+    version = models.PositiveIntegerField(default=1, db_default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -31,6 +31,7 @@ import type {
   UnitRelationship,
   UnitType,
 } from "@/lib/structure";
+import { AuthorizationRequestError, proposeBoundaryChange } from "@/lib/authorization";
 
 const inputClass =
   "mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
@@ -103,6 +104,7 @@ function StructureContent() {
   const [editStatus, setEditStatus] = useState("active");
   const [moveParentId, setMoveParentId] = useState("");
   const [moveReason, setMoveReason] = useState("");
+  const [boundaryReason, setBoundaryReason] = useState("");
   // Assignment + reporting forms
   const [assignUser, setAssignUser] = useState("");
   const [assignUnit, setAssignUnit] = useState("");
@@ -288,6 +290,48 @@ function StructureContent() {
                 </label>
                 <button type="submit" className={buttonClass} disabled={busy}>Save details</button>
               </form>
+              <div className="text-sm">
+                <p>
+                  Sensitive boundary:{" "}
+                  <strong>{selected.sensitive_boundary ? "on" : "off"}</strong> (v
+                  {selected.version ?? 1})
+                </p>
+                <form
+                  className="mt-2 flex flex-wrap items-end gap-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void act(async () => {
+                      try {
+                        return await proposeBoundaryChange(sel, {
+                          unit_id: selected.id,
+                          sensitive_boundary: !selected.sensitive_boundary,
+                          reason: boundaryReason,
+                        });
+                      } catch (err) {
+                        if (err instanceof AuthorizationRequestError) {
+                          throw new StructureRequestError(err.message, err.status);
+                        }
+                        throw err;
+                      }
+                    }, "Tier-2 sensitive-boundary proposal created; an independent checker must approve it in Roles & assignments.");
+                  }}
+                >
+                  <label className={labelClass}>
+                    Reason (required, Tier-2)
+                    <input
+                      required
+                      className={inputClass}
+                      value={boundaryReason}
+                      onChange={(e) => setBoundaryReason(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" className={buttonClass} disabled={busy}>
+                    {selected.sensitive_boundary
+                      ? "Propose removing sensitive boundary"
+                      : "Propose sensitive boundary"}
+                  </button>
+                </form>
+              </div>
               {selected.code !== "ROOT" ? (
                 <form
                   className="flex flex-wrap items-end gap-3"

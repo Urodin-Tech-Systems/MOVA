@@ -464,7 +464,9 @@ Nothing below the line is implemented merely because it is specified here.
 | Minimal `Site` probe (name/code/status, create/list) | **Implemented (probe only)** - no address, no `home_unit`; not a site-management feature |
 | `Delegation` evaluation (whole-bundle semantics) | **Partial & defective** - dormant (no API route); superseded by ADR-030 before any API |
 | Legacy membership `role` strings; inert `include_descendants` | **Partial/legacy** - frozen display data; must not be read for new authorization |
-| Organisational units, placements, relationships, UnitAssignment, ReportingLine, unit scopes, ApprovalAuthority, constrained delegation, workflow (definitions or execution) | **Not implemented** - ADR-028 to ADR-034 accepted; Increment 1.2-D1 is next |
+| Organisational units, placements, relationships, UnitAssignment, ReportingLine | **Implemented & verified** (Increment 1.2-D1, PR #17) |
+| Unit scopes, per-permission inheritance, sensitive boundaries, role administration, Tier-2 governance, effective-access inspection | **Implemented & verified locally** (Increment 1.2-D2, 2026-12-14; merge pending at time of writing) |
+| ApprovalAuthority, constrained delegation, workflow (definitions or execution) | **Not implemented** - ADR-028 to ADR-034 accepted; Increment 1.2-D3 is next. Legacy delegation evaluation (ADR-030) remains, tagged in D2 effective-access output |
 | Module catalogue/entitlement/activation machinery | **Not implemented** - ADR-035 accepted; target design only |
 | Timesheets, Payroll, Projects & Grants, Procurement, Inventory, Finance/GL, Assets, Fleet, Travel, Governance modules | **Not implemented** - planned domains (Sections 5, 8) |
 | Offline sync, durable workers, SSO, object storage, production deployment | **Not implemented** - foundations/boundaries only (ADR-004/014/019/020/026/027 open) |
@@ -472,8 +474,9 @@ Nothing below the line is implemented merely because it is specified here.
 ## 13. Implementation sequencing (summary)
 
 Full sequencing, dependencies and gates: `docs/implementation/ROADMAP.md`.
-Next implementation remains **Increment 1.2-D1 - Organisational Structure
-Foundation**. Order: Platform Core completion (structure -> scopes/roles ->
+Next implementation is **Increment 1.2-D3 - Approval authority + safe
+delegation** (D1 merged PR #17; D2 implemented locally 2026-12-14, merge
+pending). Order: Platform Core completion (structure -> scopes/roles ->
 authority/delegation -> workflow definitions/configuration governance) ->
 executable workflows proven through a first real domain
 (requests/procurement, with Finance foundations, **not** depending on

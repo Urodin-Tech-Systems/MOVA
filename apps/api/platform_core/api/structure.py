@@ -95,6 +95,8 @@ def serialize_unit(unit):
         "name": unit.name,
         "unit_type": unit.unit_type.code,
         "status": unit.status,
+        "sensitive_boundary": unit.sensitive_boundary,
+        "version": unit.version,
         "organization_id": str(unit.organization_id),
         "parent_unit_id": str(placement.parent_unit_id)
         if placement and placement.parent_unit_id
@@ -236,9 +238,7 @@ class UnitDetailView(APIView):
                 ):
                     return _err("The organisation root unit cannot be retired.")
                 before = {f: getattr(unit, f) for f in s.validated_data}
-                changed = {
-                    f: v for f, v in s.validated_data.items() if getattr(unit, f) != v
-                }
+                changed = {f: v for f, v in s.validated_data.items() if getattr(unit, f) != v}
                 if not changed:
                     # No-op submission: no save, no audit, no outbox event.
                     return Response(serialize_unit(unit))

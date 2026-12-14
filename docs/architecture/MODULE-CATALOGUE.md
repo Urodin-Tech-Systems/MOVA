@@ -4,7 +4,9 @@
 **Authority:** `MOVA_Enterprise_System_Architecture_v2.1.md` Sections 3-5; ADR-035, ADR-036.
 **Current implementation state:** Only Platform Core capabilities listed as
 *Implemented/verified* in Architecture v2.1 Section 12 exist in code at baseline
-`8dea00c`. Every business module below is **planned**, not implemented.
+`8dea00c` (updated: D1 merged PR #17 `ea3dd7e`; D2 unit scopes/role
+administration implemented and verified locally 2026-12-14, merge pending).
+Every business module below is **planned**, not implemented.
 
 This catalogue is the single detailed module list for MOVA. The architecture
 document summarises it; it does not duplicate it. A *commercially activatable

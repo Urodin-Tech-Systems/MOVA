@@ -1,10 +1,11 @@
 # MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2-D1 (Organisational Structure Foundation)
-implemented on branch `feature/d1-org-structure` and verified locally
-2026-12-14; delivery via pull request to `main` pending required CI and
-review at the time of writing - not deployed/released. Slice C merged
-via PR #13 (`0708b1b`); Architecture v2.1 consolidation merged (`e694592`)
+**Stage:** Phase 1, Increment 1.2-D2 (Unit Scopes + Role Administration)
+implemented on branch `feat/1.2-d2-unit-scopes-role-admin` and verified
+locally 2026-12-14; delivery via pull request to `main` pending required
+CI and review at the time of writing - not deployed/released. D1 merged
+via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
+Architecture v2.1 consolidation merged (`e694592`)
 **Last updated:** 2026-12-14
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
@@ -225,10 +226,34 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Merge Increment 1.2-D1 (this change) through the normal protected pull
+Merge Increment 1.2-D2 (this change) through the normal protected pull
 request once required CI checks pass; then synchronize local `main`.
-Next approved action after that: **Increment 1.2-D2 - Unit scopes + role
-administration** under a separate BUILD task. Do not start D2, D3, D4 or
-D5 as part of D1. (CI-1 merged as PR #10, `15764f9`; Slice B merged as
-PR #11, `8426f1c`; Slice C merged as PR #13, `0708b1b`; Slice C closeout
-PR #14, `8dea00c`; Architecture v2.1 consolidation `e694592`.)
+Next approved action after that: **Increment 1.2-D3 - Approval authority +
+safe delegation** under a separate BUILD task.
+
+## Increment 1.2-D2 — implemented and verified locally (merge pending)
+
+- D2.1 unit-scope `AccessScope` kind: exactly-one-target DB constraint,
+  tenant/org/unit consistency, unique unit scope, idempotent
+  `ensure_scope(unit)`, status validation; tenant/org/self unchanged.
+- D2.2 Tier-3 inheritance in the permission registry (sensitive→`none`,
+  non-sensitive read→`read`, other→`manage`; `manage` never grants distinct
+  read codes); ancestor/subtree evaluation via D1 services; ReportingLine
+  has no authorization effect.
+- D2.3 versioned `sensitive_boundary` on organisational units blocking
+  inherited sensitive reach across the boundary (exact/below-boundary and
+  tenant/org access unchanged); boundary path snapshot in audit evidence.
+- D2.4 organisation role/assignment administration with minimal Tier-2
+  `GovernanceChange` maker-checker (backend-enforced maker≠checker,
+  optimistic version → 409 on stale, impact preview, audit+outbox atomic);
+  pure removals/revocations immediate; system roles immutable here.
+- D2.5 read-only effective-access inspection with reason codes and source
+  tagging (direct vs `legacy_delegation`, ADR-030 limitation deferred to D3).
+- D2.6 `/authorization/roles` UI + boundary proposal on the structure page;
+  real-Chrome browser verification with screenshots (see
+  `docs/implementation/D2-UNIT-SCOPES-ROLE-ADMINISTRATION-PLAN.md`).
+- Verification 2026-12-14: ruff/check/migration-drift passed; 121 backend
+  unit/integration tests passed; 28 PostgreSQL RLS tests passed (1 skipped:
+  Django-on-PG concurrency variant needs `TEST_DATABASE_URL`); frontend
+  lint/typecheck passed, 41 tests passed, production build passed.
+  Not deployed or released.
