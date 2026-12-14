@@ -1,9 +1,11 @@
 # MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2 Slice C merged to `main` via PR #13
-(merge commit `0708b1b`, 2026-12-13) with all required remote CI checks
-passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 consolidation (ADR-028..036, module catalogue) in documentation PR - not deployed/released
-**Last updated:** 2026-12-13
+**Stage:** Phase 1, Increment 1.2-D1 (Organisational Structure Foundation)
+implemented on branch `feature/d1-org-structure` and verified locally
+2026-12-14; delivery via pull request to `main` pending required CI and
+review at the time of writing - not deployed/released. Slice C merged
+via PR #13 (`0708b1b`); Architecture v2.1 consolidation merged (`e694592`)
+**Last updated:** 2026-12-14
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
@@ -148,6 +150,43 @@ passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 cons
   saved through the real form (success message, `PATCH` 200) and
   confirmed persisted by a subsequent `GET`. Genuine screenshots in
   `docs/implementation/screenshots/`. Not deployed or released.
+- Increment 1.2-D1 - Organisational Structure Foundation (implemented and
+  verified locally, 2026-12-14; D1.1-D1.7): platform-seeded unit types and
+  organisational units with a designated `legal_entity` root per
+  organization; effective-dated `UnitPlacement` hierarchy (half-open
+  intervals, interval-preserving moves, recursive-CTE traversal, cycle
+  prevention by service check under a per-organization PostgreSQL advisory
+  transaction lock, a database cycle trigger as defence in depth, and
+  Tier-2 reason required for large-subtree moves); typed non-structural
+  `UnitRelationship`s that never affect containment; `Site.home_unit`
+  with an idempotent, reversible backfill (seed types -> root units ->
+  site units -> link); effective-dated `UnitAssignment` (one primary
+  member assignment per user+organization, one manager per unit per
+  instant) and `ReportingLine` (routing only - authorization code never
+  reads it, enforced by test); new permissions
+  `organization.structure.read/.manage` and
+  `organization.unit_assignment.read/.manage` enforced server-side with
+  tenant/organization isolation, PostgreSQL FORCE RLS on all five new
+  tables, audit before/after and transactional outbox events (none for
+  no-op updates); minimal `/organization/structure` frontend (tree with
+  as-of date, unit create/edit/move, relationships, assignments and
+  reporting lines) behind the established same-origin session/CSRF proxy.
+  Local verification: 97 backend unit/integration tests passed (25 new
+  D1 tests), 20 PostgreSQL RLS/security tests passed plus the real
+  `move_unit` concurrent-opposing-moves service test passed on a
+  PostgreSQL test database (exactly one winner, acyclic tree), Ruff,
+  Django check, migration-drift check and OpenAPI validation passed,
+  frontend 37 tests + lint + typecheck + production build passed.
+  Browser verification in real Chrome against the running local app
+  (production Next.js build + Django dev server): admin login, structure
+  load, unit create/rename/move, duplicate-code validation error,
+  persistence after reload, assignment and reporting-line creation, and
+  a read-only member account seeing the tree with no management controls
+  and its create attempt denied with HTTP 403 by the API. Genuine
+  screenshots: `docs/implementation/screenshots/structure-*.png`.
+  Explicitly not in D1: unit scopes/role inheritance (D2), approval
+  authority and any delegation API (D3, ADR-030 gate), workflow (D4),
+  module activation (D5), unit-level RLS.
 
 ## Implemented, not yet verified
 
@@ -158,11 +197,11 @@ passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 cons
 
 ## Planned
 
-- **Next implementation: Increment 1.2-D1 - Organisational Structure Foundation**
-  (unit types/units/placements/relationships, UnitAssignment/ReportingLine,
-  Site.home_unit backfill; ADR-028/033). Planned in the D1 hand-off from the
-  v2.1 documentation task; **not started**.
-- Phase 1 platform-core increments after D1: D2 unit scopes/role admin, D3
+- **Next implementation: Increment 1.2-D2 - Unit scopes + role administration**
+  (generalised `AccessScope` unit kinds, per-permission inheritance,
+  `sensitive_boundary`, role editor/effective-access preview; ADR-029/034).
+  D1 above must merge first.
+- Phase 1 platform-core increments after D2: D3
   approval authority + ADR-030 safe delegation (no delegation API before it),
   D4 workflow definitions, module entitlement/activation, audit viewer,
   documents, forms, notifications.
@@ -186,10 +225,10 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Architecture v2.1 consolidation (this documentation change, based on verified
-`main` `8dea00c`), ADR-028..036: no application code changed and **D1 was not
-started**. Next approved action: implement **Increment 1.2-D1 -
-Organisational Structure Foundation** from the approved D1 hand-off plan
-(maintained with the v2.1 PR) under a separate BUILD task. (CI-1 follow-up
-merged as PR #10, `15764f9`; Slice B merged as PR #11, `8426f1c`; Slice C
-merged as PR #13, `0708b1b`; Slice C closeout PR #14, `8dea00c`.)
+Merge Increment 1.2-D1 (this change) through the normal protected pull
+request once required CI checks pass; then synchronize local `main`.
+Next approved action after that: **Increment 1.2-D2 - Unit scopes + role
+administration** under a separate BUILD task. Do not start D2, D3, D4 or
+D5 as part of D1. (CI-1 merged as PR #10, `15764f9`; Slice B merged as
+PR #11, `8426f1c`; Slice C merged as PR #13, `0708b1b`; Slice C closeout
+PR #14, `8dea00c`; Architecture v2.1 consolidation `e694592`.)

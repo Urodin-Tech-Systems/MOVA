@@ -32,6 +32,7 @@ def serialize_site(site: Site) -> dict:
         "name": site.name,
         "code": site.code,
         "status": site.status,
+        "home_unit_id": str(site.home_unit_id) if site.home_unit_id else None,
     }
 
 
@@ -41,6 +42,7 @@ class SiteSchema(serializers.Serializer):
     name = serializers.CharField()
     code = serializers.CharField()
     status = serializers.CharField()
+    home_unit_id = serializers.UUIDField(allow_null=True)
 
 
 class SiteListResponseSerializer(serializers.Serializer):

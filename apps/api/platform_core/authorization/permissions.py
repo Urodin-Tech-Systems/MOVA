@@ -3,6 +3,7 @@
 Action-level permissions are enforced server-side. The frontend is never the
 source of authorization decisions.
 """
+
 from __future__ import annotations
 
 from rest_framework.exceptions import PermissionDenied
@@ -21,6 +22,10 @@ ACTION_ORGANIZATION_READ = "organization.read"
 ACTION_ORGANIZATION_UPDATE = "organization.update"
 ACTION_SITE_READ = "organization.site.read"
 ACTION_SITE_CREATE = "organization.site.create"
+ACTION_STRUCTURE_READ = "organization.structure.read"
+ACTION_STRUCTURE_MANAGE = "organization.structure.manage"
+ACTION_UNIT_ASSIGNMENT_READ = "organization.unit_assignment.read"
+ACTION_UNIT_ASSIGNMENT_MANAGE = "organization.unit_assignment.manage"
 ACTION_ROLE_READ = "authorization.role.read"
 ACTION_ROLE_MANAGE = "authorization.role.manage"
 ACTION_ASSIGNMENT_READ = "authorization.assignment.read"
