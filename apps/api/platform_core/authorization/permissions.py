@@ -9,6 +9,7 @@ from __future__ import annotations
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
+from platform_core.audit.service import set_acting_context
 from platform_core.authorization.services import (
     evaluate_authorization,
 )
@@ -79,4 +80,13 @@ class HasActionPermission(BasePermission):
                 target_unit=target_unit,
                 include_delegation=include_delegation,
             )
+        # D3.2: stamp request-scoped acting-as attribution from the server
+        # decision (nesting the audit contextvar). For direct-only views and
+        # any direct-sufficient decision this is (None, None), so delegated
+        # authority can never be mis-recorded as direct on the paths the
+        # evaluator actually authorized through delegation. Clients cannot
+        # influence this value. ActingContextMiddleware resets it finally.
+        request._acting_context_token = set_acting_context(
+            decision.delegation_id or None, decision.acting_for_user_id or None
+        )
         return decision.allowed

@@ -36,6 +36,11 @@ class AuthorizationDecision:
     target_unit_id: str = ""
     boundary_unit_ids: tuple[str, ...] = field(default_factory=tuple)
     matched_scope_types: tuple[str, ...] = field(default_factory=tuple)
+    # D3.2 acting-as attribution. Populated only when the * sole*
+    # authorizing grants came through a legacy delegation (see
+    # evaluate_authorization). Empty for direct/platform/denied decisions.
+    delegation_id: str = ""
+    acting_for_user_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,9 @@ class GrantInfo:
     inherited: bool = False
     boundary_unit_ids: tuple = field(default_factory=tuple)
     boundary_blocked: bool = False
+    delegation_id: str = ""
+    delegation_created_at: object = None
+    delegating_user_id: str = ""
 
 
 def _active_on(instance, now) -> bool:
@@ -200,7 +208,7 @@ def _collect_grants(
     cache: dict = {}
     organization_id = organization.id if organization else None
 
-    def consider(assignment, source_kind):
+    def consider(assignment, source_kind, delegation=None):
         if not _active_on(assignment, now):
             return
         if assignment.role.status != assignment.role.Status.ACTIVE:
@@ -231,6 +239,11 @@ def _collect_grants(
                     inherited=inherited,
                     boundary_unit_ids=boundary_ids,
                     boundary_blocked=blocked,
+                    delegation_id=str(delegation.id) if delegation else "",
+                    delegation_created_at=delegation.created_at if delegation else None,
+                    delegating_user_id=(
+                        str(delegation.from_assignment.membership.user_id) if delegation else ""
+                    ),
                 )
             )
 
@@ -249,7 +262,11 @@ def _collect_grants(
             Delegation.objects.filter(
                 tenant=tenant, to_membership=membership, status=Delegation.Status.ACTIVE
             )
-            .select_related("from_assignment__role", "from_assignment__scope")
+            .select_related(
+                "from_assignment__role",
+                "from_assignment__scope",
+                "from_assignment__membership",
+            )
             .prefetch_related("from_assignment__role__role_permissions__permission")
         )
         for delegation in delegations:
@@ -258,7 +275,7 @@ def _collect_grants(
                 continue
             if source.status != RoleAssignment.Status.ACTIVE:
                 continue
-            consider(source, "legacy_delegation")
+            consider(source, "legacy_delegation", delegation=delegation)
     return grants
 
 
@@ -338,6 +355,20 @@ def evaluate_authorization(
             False, "permission_not_granted", permission_code, target_unit_id=target_id
         )
     kinds = {g.source_kind for g in matching}
+    # D3.2 deterministic attribution policy: delegation is attributed only
+    # when *every* authorizing grant came through legacy delegation. If any
+    # direct grant also suffices (including "mixed"), the action is recorded
+    # as direct -- the system cannot establish which source justified it, so
+    # it must not claim delegation was used. Among delegation-only grants the
+    # earliest (created_at, id) delegation wins deterministically.
+    delegation_id = ""
+    acting_for_user_id = ""
+    if kinds == {"legacy_delegation"}:
+        candidates = [g for g in matching if g.delegation_id]
+        if candidates:
+            chosen = min(candidates, key=lambda g: (g.delegation_created_at, g.delegation_id))
+            delegation_id = chosen.delegation_id
+            acting_for_user_id = chosen.delegating_user_id
     return AuthorizationDecision(
         True,
         "role_grant",
@@ -356,6 +387,8 @@ def evaluate_authorization(
         target_unit_id=target_id,
         boundary_unit_ids=tuple(sorted({b for g in matching for b in g.boundary_unit_ids})),
         matched_scope_types=tuple(sorted({g.assignment.scope.scope_type for g in matching})),
+        delegation_id=delegation_id,
+        acting_for_user_id=acting_for_user_id,
     )
 
 
