@@ -87,6 +87,8 @@ class HasActionPermission(BasePermission):
         # evaluator actually authorized through delegation. Clients cannot
         # influence this value. ActingContextMiddleware resets it finally.
         request._acting_context_token = set_acting_context(
-            decision.delegation_id or None, decision.acting_for_user_id or None
+            decision.delegation_id or None,
+            decision.acting_for_user_id or None,
+            decision.delegation_grant_id or None,
         )
         return decision.allowed

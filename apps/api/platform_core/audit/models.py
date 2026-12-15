@@ -15,8 +15,10 @@ class AuditEvent(models.Model):
     D3.2 acting-as attribution: ``actor`` is always the actual authenticated
     user. When (and only when) an action was authorized *solely* through a
     legacy delegation, ``acting_for``/``delegation`` identify the delegating
-    user and the exact delegation record. Direct actions store NULL in both
-    fields; the pair is all-or-nothing (database constraint below).
+    user and the exact delegation record; D3.4 likewise fixes
+    ``acting_for``/``delegation_grant`` for a new DelegationGrant. Direct
+    actions store NULL in all three fields; exactly one delegation
+    reference may accompany acting_for (database constraint below).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
@@ -44,6 +46,13 @@ class AuditEvent(models.Model):
         null=True,
         blank=True,
     )
+    delegation_grant = models.ForeignKey(
+        "authorization.DelegationGrant",
+        on_delete=models.SET_NULL,
+        related_name="audit_events",
+        null=True,
+        blank=True,
+    )
     action = models.CharField(max_length=128)
     target_type = models.CharField(max_length=128, blank=True)
     target_id = models.CharField(max_length=128, blank=True)
@@ -59,8 +68,21 @@ class AuditEvent(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(acting_for__isnull=True, delegation__isnull=True)
-                    | Q(acting_for__isnull=False, delegation__isnull=False)
+                    Q(
+                        acting_for__isnull=True,
+                        delegation__isnull=True,
+                        delegation_grant__isnull=True,
+                    )
+                    | Q(
+                        acting_for__isnull=False,
+                        delegation__isnull=False,
+                        delegation_grant__isnull=True,
+                    )
+                    | Q(
+                        acting_for__isnull=False,
+                        delegation__isnull=True,
+                        delegation_grant__isnull=False,
+                    )
                 ),
                 name="ck_audit_acting_pair",
             )
@@ -68,18 +90,29 @@ class AuditEvent(models.Model):
 
     def clean(self) -> None:
         super().clean()
-        if bool(self.acting_for_id) != bool(self.delegation_id):
+        refs = [ref for ref in (self.delegation_id, self.delegation_grant_id) if ref]
+        if len(refs) > 1:
             raise ValidationError(
-                {"delegation": "acting_for and delegation must be set together."}
+                {"delegation": "Exactly one delegation reference may be recorded per event."}
             )
-        if self.delegation_id and self.tenant_id:
+        if bool(self.acting_for_id) != bool(refs):
+            raise ValidationError(
+                {"delegation": "acting_for and a delegation reference must be set together."}
+            )
+        if not refs or not self.tenant_id:
+            return
+        if self.delegation_id:
             if self.delegation.tenant_id != self.tenant_id:
                 raise ValidationError({"delegation": "Delegation must belong to the tenant."})
             delegator_id = self.delegation.from_assignment.membership.user_id
-            if self.acting_for_id != delegator_id:
+        else:
+            if self.delegation_grant.tenant_id != self.tenant_id:
                 raise ValidationError(
-                    {"acting_for": "acting_for must be the delegating user."}
+                    {"delegation_grant": "Delegation grant must belong to the tenant."}
                 )
+            delegator_id = self.delegation_grant.delegator_id
+        if self.acting_for_id != delegator_id:
+            raise ValidationError({"acting_for": "acting_for must be the delegating user."})
 
     def __str__(self) -> str:
         return f"{self.action} {self.target_type}:{self.target_id}"

@@ -345,8 +345,9 @@ flowchart TB
   separately and explicitly, any capped authority delegation - nothing is
   inherited from an absent manager's title or bundle. Audit records both the
   actor and the principal (acting-as/delegation context, proposal gap G7;
-  legacy-path attribution implemented in D3.2, DelegationGrant redesign
-  outstanding - see ADR-030 implementation notes).
+  legacy-path attribution implemented in D3.2, DelegationGrant evaluator
+  integration and grant attribution in D3.4; DelegationGrant APIs and
+  legacy retirement outstanding - see ADR-030 implementation notes).
 
 ## 8. People, Projects, Timesheets, Payroll and Finance boundaries (ADR-036)
 
