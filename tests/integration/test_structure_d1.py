@@ -8,6 +8,7 @@ results here are never presented as RLS proof.
 from __future__ import annotations
 
 import importlib
+import json
 from datetime import timedelta
 from pathlib import Path
 
@@ -487,6 +488,21 @@ def test_site_home_unit_must_match_org_and_is_serialised(client, data):
     assert resp.status_code == 200
     row = next(s for s in resp.json()["results"] if s["code"] == "S1")
     assert row["home_unit_id"] == unit["id"]
+
+
+@pytest.mark.django_db
+def test_site_duplicate_code_returns_409_not_500(client, data):
+    client.force_login(data["owner"])
+    payload = json.dumps({"name": "Dup", "code": "DUP1"})
+    first = client.post("/api/v1/sites", payload, content_type="application/json", **hdr(data))
+    assert first.status_code == 201
+    second = client.post("/api/v1/sites", payload, content_type="application/json", **hdr(data))
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "site_code_conflict"
+    dup_exists = Site.objects.filter(
+        tenant=data["tenant"], organization=data["org"], code="DUP1"
+    ).count() == 1
+    assert dup_exists
 
 
 @pytest.mark.django_db
