@@ -6,7 +6,7 @@ locally 2026-12-14; delivery via pull request to `main` pending required
 CI and review at the time of writing - not deployed/released. D1 merged
 via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
 Architecture v2.1 consolidation merged (`e694592`)
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-15
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
@@ -292,3 +292,17 @@ safe delegation** under a separate BUILD task.
   `docs/implementation/INTERNAL-VALIDATION.md`. Browser/Playwright validation
   deferred to the next increment. Not deployed or released; no production
   systems or data touched; no migrations added.
+
+## Increment 1.2-D3.6b S0 - decision record (2026-12-15)
+
+- **Recorded (documentation only):** product-owner approved D3.6b decisions
+  R1-R11, technical direction, and production prerequisites in ADR-030
+  ("D3.6b S0 decision record"), supplementing the original eight D3.6
+  migration decisions unchanged. No code or schema changes; S1-S6 not
+  authorized.
+- **Blocked (production prerequisites, TBD):** named operator, separate
+  approver, alert owner; email-provider ownership; automated sweep
+  scheduling (six-hourly during live cohorts, daily report-only
+  otherwise) with persistent run evidence; scheduler-failure and
+  heartbeat monitoring with overdue/dead-letter alerting; deliberate
+  missed-heartbeat drill. Exact-at-deadline revocation is not guaranteed.
