@@ -1,9 +1,12 @@
 # MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2-D2 (Unit Scopes + Role Administration)
-implemented on branch `feat/1.2-d2-unit-scopes-role-admin` and verified
-locally 2026-12-14; delivery via pull request to `main` pending required
-CI and review at the time of writing - not deployed/released. D1 merged
+**Stage:** Phase 1, Increment 1.2-D3 (DelegationGrant lifecycle)
+implemented and merged through D3.6a.1 (D3.5 via PR #23 `d2d831a`;
+D3.6a via PR #24 `5da398b`; D3.6a.1 via PR #25 `50642ee`); Internal
+Validation v0.1 merged via PR #26 (`12b2ff4`) and docs QA closeout via
+PR #27 (`91ee2fa`). D3.6b S0 decision record (R1–R11 in ADR-030) is in
+PR #28, pending review — S1–S6 implementation not started and not
+deployed/released. Earlier: D2 merged via PR #18 (`b9de5af`); D1 merged
 via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
 Architecture v2.1 consolidation merged (`e694592`)
 **Last updated:** 2026-12-15
