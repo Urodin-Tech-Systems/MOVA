@@ -455,7 +455,8 @@ def run_all():
         and not expired_grant_eval.allowed
         and inactive_resp.status_code in {403, 404},
         f"suspended={suspended_eval.allowed} expired_assign={expired_eval.allowed} "
-        f"expired_grant={expired_grant_eval.allowed} inactive_api={inactive_resp.status_code}",
+        f"expired_grant={expired_grant_eval.allowed} inactive_api={inactive_resp.status_code} "
+        f"probe_grant_created={x_id is not None}",
     )
 
     # 12. Privilege escalation: delegated manage cannot confer direct-only authority.

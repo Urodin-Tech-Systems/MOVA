@@ -257,3 +257,38 @@ safe delegation** under a separate BUILD task.
   Django-on-PG concurrency variant needs `TEST_DATABASE_URL`); frontend
   lint/typecheck passed, 41 tests passed, production build passed.
   Not deployed or released.
+
+## Internal Validation v0.1 - implemented and merged (PR #26)
+
+- Disposable validation environment lifecycle (`validation_env up|reset|down|status`)
+  for the dedicated `mova_validation` PostgreSQL database with explicit-marker,
+  name-pattern, local-host and production-refusal guards; migrations run as
+  schema owner and the restricted `mova_app` role receives least-privilege
+  grants (audit remains append-only). The ordinary development database is
+  never targeted.
+- Versioned demo scenario v1: two tenants, multiple organizations/units/sites,
+  13 fictional users across membership/assignment lifecycle states, system and
+  custom roles with tenant/organization/unit scopes, seeded through existing
+  bootstrap/structure services under tenant context.
+- Real-API scenario runner (`validation_scenario`, as `mova_app`): 13 checks
+  covering direct/inherited access, scope and sensitive-boundary denial,
+  tenant isolation, governance maker-checker, standard and sensitive
+  delegation lifecycle, audit/outbox attribution, expired/invalid
+  authorization, and privilege-escalation probes with persisted-state
+  assertions. PostgreSQL FORCE RLS security layer
+  (`tests/security/test_validation_rls.py`, `mova_app`, gated and never faked).
+- QA-found defect fixed: duplicate site code on POST /api/v1/sites now returns
+  HTTP 409 `site_code_conflict` (full rollback) instead of an unhandled 500,
+  with regression test. Independent FCC QA first pass verdict was FAIL on
+  that defect. Independent re-verification (round 2): reset exit 0, status
+  2 tenants/13 users, scenario 13/13 PASS exit 0, duplicate-site probe
+  graceful 409 with no crash, PostgreSQL RLS 5/5 PASS as `mova_app`;
+  verdict PASS for those steps (ruff/`manage.py check` not executed by the
+  tester; implementer evidence: ruff clean, check 0 issues,
+  migration-drift clean).
+- `AGENTS.md` standard process made explicit (Plan -> Build -> Implementer
+  tests -> Independent FCC QA -> Defect resolution -> Independent
+  re-verification -> Review -> Commit -> PR -> CI -> Merge). Operator guide:
+  `docs/implementation/INTERNAL-VALIDATION.md`. Browser/Playwright validation
+  deferred to the next increment. Not deployed or released; no production
+  systems or data touched; no migrations added.
