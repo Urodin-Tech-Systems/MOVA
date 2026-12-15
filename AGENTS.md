@@ -98,5 +98,5 @@ After each milestone update `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md`, releva
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`).
 - Short-lived branches; `main` is protected in the remote.
 - Never force-push. Never commit failed or unreviewed work just to create a milestone.
-- Do not push until the target remote is verified **private** and approved.
+- The target remote (`Urodin-Tech-Systems/MOVA`) is intentionally **public** by owner decision (established project decision, followed for PRs #19-#27 and confirmed again 2026-12-15 for the D3.6b S0 PR). Routine pushes to this remote are therefore approved; never commit secrets, credentials, `.env` files, production exports, or real client/patient data.
 
