@@ -31,6 +31,8 @@ ACTION_ROLE_READ = "authorization.role.read"
 ACTION_ROLE_MANAGE = "authorization.role.manage"
 ACTION_ASSIGNMENT_READ = "authorization.assignment.read"
 ACTION_ASSIGNMENT_MANAGE = "authorization.assignment.manage"
+ACTION_DELEGATION_READ = "authorization.delegation.read"
+ACTION_DELEGATION_MANAGE = "authorization.delegation.manage"
 
 
 class HasTenantContext(BasePermission):
