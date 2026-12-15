@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -101,29 +101,43 @@ class SiteListCreateView(APIView):
             )
 
         with tenant_context(request.tenant.id, request.organization.id):
-            with transaction.atomic():
-                site = Site.objects.create(
-                    tenant_id=request.tenant.id,
-                    organization=request.organization,
-                    name=data["name"],
-                    code=data["code"],
-                )
-                record_audit_event(
-                    tenant=request.tenant,
-                    actor=request.user,
-                    action="organization.site.create",
-                    target_type="site",
-                    target_id=site.id,
-                    after=serialize_site(site),
-                    correlation_id=getattr(request, "correlation_id", ""),
-                )
-                enqueue_event(
-                    tenant=request.tenant,
-                    event_type="organization.site.created",
-                    aggregate_type="site",
-                    aggregate_id=site.id,
-                    payload=serialize_site(site),
-                    correlation_id=getattr(request, "correlation_id", ""),
+            try:
+                with transaction.atomic():
+                    site = Site.objects.create(
+                        tenant_id=request.tenant.id,
+                        organization=request.organization,
+                        name=data["name"],
+                        code=data["code"],
+                    )
+                    record_audit_event(
+                        tenant=request.tenant,
+                        actor=request.user,
+                        action="organization.site.create",
+                        target_type="site",
+                        target_id=site.id,
+                        after=serialize_site(site),
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
+                    enqueue_event(
+                        tenant=request.tenant,
+                        event_type="organization.site.created",
+                        aggregate_type="site",
+                        aggregate_id=site.id,
+                        payload=serialize_site(site),
+                        correlation_id=getattr(request, "correlation_id", ""),
+                    )
+            except IntegrityError:
+                # Unique (tenant, organization, code): a duplicate code is a
+                # client conflict, not a server error. The surrounding atomic
+                # block has rolled back, so no partial audit/outbox remains.
+                return Response(
+                    {
+                        "error": {
+                            "code": "site_code_conflict",
+                            "message": "A site with this code already exists in this organization.",
+                        }
+                    },
+                    status=status.HTTP_409_CONFLICT,
                 )
 
         return Response(serialize_site(site), status=status.HTTP_201_CREATED)

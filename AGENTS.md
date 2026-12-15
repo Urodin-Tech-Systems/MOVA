@@ -53,6 +53,17 @@ Inspect, research, interpret requirements, identify risks, design sequences and 
 ### BUILD
 Implement only an approved and clearly scoped plan. Preserve existing work and follow the architecture. Each BUILD task defines scope, permitted files, expected changes, commands, tests, acceptance criteria, Git boundaries and prohibited operations.
 
+### Independent validation (Internal Validation track)
+Standard delivery process for MOVA slices:
+
+**Plan → Build → Implementer tests → Independent FCC QA → Defect resolution → Independent re-verification → Review → Commit → PR → CI → Merge.**
+
+- For substantial features the implementation agent should autonomously assign an independent FCC tester where supported, with environment setup instructions, scenario definitions, expected outcomes, test commands and a no-edit mandate.
+- The disposable validation environment and scenario runner live in `docs/implementation/INTERNAL-VALIDATION.md` (`validation_env up|reset|down|status`; never production).
+- The tester must report independently (commands, environment, pass/fail, defects, unverified areas). Do not treat the implementer's test results as independent QA evidence.
+- If a tester agent cannot be spawned, the implementation report must state that clearly and a separate verification pass performed instead.
+- Genuine defects found by the tester are resolved and independently re-verified before commit/merge.
+
 ## Decision Control
 
 Document material technical decisions in `docs/decisions/`. An architecture deviation requires an ADR and approval before implementation. The accepted ADRs in Architecture v2.0 remain authoritative.

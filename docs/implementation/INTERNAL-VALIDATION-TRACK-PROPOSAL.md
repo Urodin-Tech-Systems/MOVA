@@ -1,8 +1,12 @@
 # MOVA Internal Validation Track — Proposal (D3.6a §4, not yet implemented)
 
-Status: proposal only. This is an internal development/QA capability, not
-a MOVA customer-facing module and not an AI-agent product feature. No part
-of it is built by D3.6a.
+Status: **v0.1 implemented** (Internal Validation v0.1 slice) — disposable
+environment lifecycle (`validation_env`), scenario v1 seeder and API
+runner, PostgreSQL security layer, and the tester protocol in `AGENTS.md`.
+See `docs/implementation/INTERNAL-VALIDATION.md`. This remains an internal
+development/QA capability, not a MOVA customer-facing module and not an
+AI-agent product feature. The browser/Playwright layer and per-module
+scenarios remain future increments.
 
 ## Purpose
 
