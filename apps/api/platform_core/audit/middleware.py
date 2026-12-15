@@ -15,7 +15,7 @@ class ActingContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        token = set_acting_context(None, None)
+        token = set_acting_context(None, None, None)
         try:
             return self.get_response(request)
         finally:

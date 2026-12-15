@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from django.utils import timezone
 
-from platform_core.authorization.models import Delegation, RoleAssignment
+from platform_core.authorization.models import Delegation, DelegationGrant, RoleAssignment
 from platform_core.authorization.registry import (
     PERMISSIONS,
     PLATFORM_PERMISSION_CODES,
@@ -41,6 +41,10 @@ class AuthorizationDecision:
     # evaluate_authorization). Empty for direct/platform/denied decisions.
     delegation_id: str = ""
     acting_for_user_id: str = ""
+    # D3.4: same attribution contract for the new DelegationGrant model.
+    # Exactly one of delegation_id / delegation_grant_id is set when both
+    # are present alongside acting_for_user_id.
+    delegation_grant_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,11 @@ class GrantInfo:
     delegation_id: str = ""
     delegation_created_at: object = None
     delegating_user_id: str = ""
+    delegation_grant_id: str = ""
+    delegation_grant_created_at: object = None
+    # Effective scope for explanation (the DelegationGrant scope when the
+    # grant is narrower than the source assignment scope, D3.4).
+    scope_override: object = None
 
 
 def _active_on(instance, now) -> bool:
@@ -276,6 +285,117 @@ def _collect_grants(
             if source.status != RoleAssignment.Status.ACTIVE:
                 continue
             consider(source, "legacy_delegation", delegation=delegation)
+
+        # D3.4: new DelegationGrant evaluation. Source authority is
+        # revalidated at evaluation time (never trusted from creation):
+        # the source assignment must still be active/held by the delegator
+        # and must still supply each delegated permission through the
+        # source role, and the request must fall within BOTH the source
+        # scope and the (narrower-or-equal) grant scope under the same
+        # ADR-029 scope/inheritance/boundary rules. include_delegation=
+        # False (D3.1 direct-only governance paths) excludes these grants
+        # exactly like legacy delegation.
+        from platform_core.identity.models import OrganizationMembership
+
+        delegation_grants = (
+            DelegationGrant.objects.filter(
+                tenant=tenant,
+                recipient_membership=membership,
+                status=DelegationGrant.Status.ACTIVE,
+                effective_from__lte=now,
+                expires_at__gt=now,
+            )
+            .select_related(
+                "source_assignment__role",
+                "source_assignment__scope",
+                "source_assignment__scope__unit",
+                "source_assignment__membership",
+                "delegator_membership",
+                "scope",
+                "scope__unit",
+            )
+            .prefetch_related(
+                "grant_permissions__permission",
+                "source_assignment__role__role_permissions__permission",
+            )
+        )
+        for grant in delegation_grants:
+            source = grant.source_assignment
+            if not _active_on(source, now):
+                continue
+            if source.status != RoleAssignment.Status.ACTIVE:
+                continue
+            if source.role.status != source.role.Status.ACTIVE:
+                continue
+            if grant.delegator_id != source.membership.user_id:
+                continue
+            if str(grant.delegator_id) == str(user.id) if user else False:
+                continue
+            if not grant.delegator_membership.is_active:
+                continue
+            if grant.acceptance_required and not (
+                grant.accepted_at and grant.accepted_by_id == grant.recipient_id
+            ):
+                continue
+            if grant.organization_id and organization and (
+                str(grant.organization_id) != str(organization.id)
+            ):
+                continue
+            if source.role.organization_id and (
+                not organization
+                or str(source.role.organization_id) != str(organization.id)
+            ):
+                continue
+            delegator_org_ok = True
+            if organization is not None:
+                delegator_org_ok = OrganizationMembership.objects.filter(
+                    tenant=tenant,
+                    organization=organization,
+                    user_id=grant.delegator_id,
+                    is_active=True,
+                ).exists()
+            source_codes = {
+                rp.permission.code
+                for rp in source.role.role_permissions.all()
+            }
+            for grant_permission in grant.grant_permissions.all():
+                definition = get_permission(grant_permission.permission.code)
+                if definition is None or definition.is_platform:
+                    continue
+                if definition.code not in source_codes:
+                    continue
+                src_allowed, _, _, _, _ = _scope_grant(
+                    source.scope, definition, organization_id, target_unit, now, cache
+                )
+                if not src_allowed:
+                    continue
+                allowed, exact, inherited, boundary_ids, blocked = _scope_grant(
+                    grant.scope, definition, organization_id, target_unit, now, cache
+                )
+                if not allowed:
+                    continue
+                if definition.requires_organization:
+                    if not _organization_membership_valid(
+                        organization_membership, tenant, organization, user
+                    ):
+                        continue
+                    if not delegator_org_ok:
+                        continue
+                grants.setdefault(definition.code, []).append(
+                    GrantInfo(
+                        assignment=source,
+                        definition=definition,
+                        source_kind="delegation_grant",
+                        exact=exact,
+                        inherited=inherited,
+                        boundary_unit_ids=boundary_ids,
+                        boundary_blocked=blocked,
+                        delegating_user_id=str(grant.delegator_id),
+                        delegation_grant_id=str(grant.id),
+                        delegation_grant_created_at=grant.created_at,
+                        scope_override=grant.scope,
+                    )
+                )
     return grants
 
 
@@ -355,20 +475,33 @@ def evaluate_authorization(
             False, "permission_not_granted", permission_code, target_unit_id=target_id
         )
     kinds = {g.source_kind for g in matching}
-    # D3.2 deterministic attribution policy: delegation is attributed only
-    # when *every* authorizing grant came through legacy delegation. If any
-    # direct grant also suffices (including "mixed"), the action is recorded
-    # as direct -- the system cannot establish which source justified it, so
-    # it must not claim delegation was used. Among delegation-only grants the
-    # earliest (created_at, id) delegation wins deterministically.
+    # D3.2/D3.4 deterministic attribution policy: delegation (legacy or
+    # new grant) is attributed only when *no* direct grant suffices. If
+    # any direct grant matches (including "mixed" with delegated), the
+    # action is recorded as direct -- the system cannot establish which
+    # source justified it, so it must not claim delegation was used.
+    # Among delegated-only grants (either kind) the earliest
+    # (created_at, reference id) wins deterministically, and exactly that
+    # one reference (legacy delegation_id XOR delegation_grant_id) is set.
     delegation_id = ""
+    delegation_grant_id = ""
     acting_for_user_id = ""
-    if kinds == {"legacy_delegation"}:
-        candidates = [g for g in matching if g.delegation_id]
+    if "direct" not in kinds:
+        candidates = []
+        for g in matching:
+            if g.delegation_id:
+                candidates.append((g.delegation_created_at, g.delegation_id, "legacy", g))
+            elif g.delegation_grant_id:
+                candidates.append(
+                    (g.delegation_grant_created_at, g.delegation_grant_id, "grant", g)
+                )
         if candidates:
-            chosen = min(candidates, key=lambda g: (g.delegation_created_at, g.delegation_id))
-            delegation_id = chosen.delegation_id
+            _, _, kind, chosen = min(candidates, key=lambda c: (c[0], c[1]))
             acting_for_user_id = chosen.delegating_user_id
+            if kind == "legacy":
+                delegation_id = chosen.delegation_id
+            else:
+                delegation_grant_id = chosen.delegation_grant_id
     return AuthorizationDecision(
         True,
         "role_grant",
@@ -380,8 +513,7 @@ def evaluate_authorization(
         ),
         source_kind="direct"
         if kinds == {"direct"}
-        else "legacy_delegation"
-        if kinds == {"legacy_delegation"}
+        else next(iter(kinds)) if len(kinds) == 1
         else "mixed",
         inherited=any(g.inherited for g in matching),
         target_unit_id=target_id,
@@ -389,6 +521,7 @@ def evaluate_authorization(
         matched_scope_types=tuple(sorted({g.assignment.scope.scope_type for g in matching})),
         delegation_id=delegation_id,
         acting_for_user_id=acting_for_user_id,
+        delegation_grant_id=delegation_grant_id,
     )
 
 
@@ -449,12 +582,14 @@ def explain_grants(
     rows = []
     for code in sorted(grants):
         for g in grants[code]:
-            scope = g.assignment.scope
+            scope = g.scope_override or g.assignment.scope
             rows.append(
                 {
                     "permission_code": code,
                     "source_kind": g.source_kind,
                     "legacy_delegation": g.source_kind == "legacy_delegation",
+                    "delegation_grant_id": g.delegation_grant_id or None,
+                    "delegation_id": g.delegation_id or None,
                     "assignment_id": str(g.assignment.id),
                     "role_code": g.assignment.role.code,
                     "scope_type": scope.scope_type,

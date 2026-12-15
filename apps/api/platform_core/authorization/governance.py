@@ -270,6 +270,7 @@ def _audit_and_outbox(
         # audit events are always direct, never delegated.
         acting_for_user_id=None,
         delegation_id=None,
+        delegation_grant_id=None,
     )
     enqueue_event(
         tenant=change.tenant,
