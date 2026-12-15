@@ -178,3 +178,149 @@ def test_inventory_as_app_role_bogus_tenant_fails_loud(seeded):
     assert report["complete"] is False
     assert report["total"] == 0
     assert report["failures"]
+
+
+def _seed_cross_tenant_scope_delegation(admin, a, b):
+    """Tenant A delegation whose source assignment scope organization is
+    tenant B's org: invisible in A's tenant-only catch-all context."""
+    set_context(admin, a["tenant"])
+    del_mid = admin.execute("SELECT id FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s", (a["tenant"], a["delegator"])).fetchone()[0]
+    rcp_mid = admin.execute("SELECT id FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s", (a["tenant"], a["recipient"])).fetchone()[0]
+    role_id = admin.execute("SELECT id FROM roles WHERE tenant_id=%s AND code='owner'", (a["tenant"],)).fetchone()[0]
+    set_context(admin, a["tenant"], b["org"])
+    scope_id = uuid.uuid4()
+    admin.execute("INSERT INTO access_scopes (id, tenant_id, organization_id, scope_type, include_descendants, label, created_at) VALUES (%s,%s,%s,'organization',false,'',now())", (scope_id, a["tenant"], b["org"]))
+    assignment_id = uuid.uuid4()
+    admin.execute("INSERT INTO role_assignments (id, tenant_id, membership_id, role_id, scope_id, status, effective_from, effective_to, assigned_by_id, reason, source, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,'active',NULL,NULL,NULL,'','test',now(),now())", (assignment_id, a["tenant"], del_mid, role_id, scope_id))
+    set_context(admin, a["tenant"])
+    delegation_id = uuid.uuid4()
+    admin.execute("INSERT INTO delegations (id, tenant_id, from_assignment_id, to_membership_id, status, effective_from, effective_to, reason, created_by_id, created_at, updated_at) VALUES (%s,%s,%s,%s,'active',now()-interval '1 day',now()+interval '29 days','d36a.1 cross seed',%s,now(),now())", (delegation_id, a["tenant"], assignment_id, rcp_mid, a["delegator"]))
+    return delegation_id, assignment_id, scope_id
+
+
+def test_catchall_cross_tenant_scope_classified_not_dropped(seeded):
+    """D3.6a.1: unseen/catch-all record with RLS-hidden source assignment
+    is classified missing_source_assignment (invalid_source) in a complete
+    report -- not silently dropped (INNER JOIN defect) and not valid."""
+    a, b = seeded
+    admin = connect(MIGRATOR_URL)
+    ids = None
+    try:
+        ids = _seed_cross_tenant_scope_delegation(admin, a, b)
+        cross_id, cross_assignment, cross_scope = ids
+        set_context(admin, a["tenant"])
+        before_rows = admin.execute("SELECT id,status,updated_at,effective_to FROM delegations WHERE tenant_id=%s ORDER BY id", (a["tenant"],)).fetchall()
+        before_grants = admin.execute("SELECT count(*) FROM delegation_grants WHERE tenant_id=%s", (a["tenant"],)).fetchone()[0]
+
+        result = run_inventory_as_app("--tenant-id", str(a["tenant"]))
+        assert result.returncode == 0, result.stderr
+        report = json.loads(result.stdout)
+        assert report["complete"] is True, report["failures"]
+        assert report["total"] == 2
+        by_id = {r["legacy_id"]: r for r in report["records"]}
+        cross = by_id[str(cross_id)]
+        assert cross["classification"] == "invalid_source"
+        assert "missing_source_assignment" in cross["reasons"]
+        assert cross["conversion_blockers"] == ["invalid_source"]
+        assert cross["source_assignment_id"] == str(cross_assignment)
+        assert cross["permission_codes"] == []
+        assert len(cross["fingerprint"]) == 64
+        assert by_id[str(a["delegation"])]["classification"] != "invalid_source"
+        # No cross-tenant data exposed in an A-only inventory.
+        assert str(b["tenant"]) not in result.stdout
+        assert str(b["delegation"]) not in result.stdout
+
+        again = run_inventory_as_app("--tenant-id", str(a["tenant"]))
+        assert again.returncode == 0, again.stderr
+        by_id2 = {r["legacy_id"]: r for r in json.loads(again.stdout)["records"]}
+        assert {k: v["fingerprint"] for k, v in by_id.items()} == {
+            k: v["fingerprint"] for k, v in by_id2.items()
+        }
+
+        set_context(admin, a["tenant"])
+        after_rows = admin.execute("SELECT id,status,updated_at,effective_to FROM delegations WHERE tenant_id=%s ORDER BY id", (a["tenant"],)).fetchall()
+        after_grants = admin.execute("SELECT count(*) FROM delegation_grants WHERE tenant_id=%s", (a["tenant"],)).fetchone()[0]
+        assert before_rows == after_rows
+        assert before_grants == after_grants == 0
+    finally:
+        if ids is not None:
+            cross_id, cross_assignment, cross_scope = ids
+            set_context(admin, a["tenant"], b["org"])
+            admin.execute("DELETE FROM delegations WHERE id=%s", (cross_id,))
+            admin.execute("DELETE FROM role_assignments WHERE id=%s", (cross_assignment,))
+            admin.execute("DELETE FROM access_scopes WHERE id=%s", (cross_scope,))
+        admin.close()
+
+
+def _seed_hidden_role_delegation(admin, a, b):
+    """Tenant A delegation: tenant-scope assignment (visible in the
+    tenant-only context) whose role is bound to tenant B's organization
+    (RLS-hidden). Independent-QA defect DEFECT-QA361-1."""
+    set_context(admin, a["tenant"])
+    del_mid = admin.execute("SELECT id FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s", (a["tenant"], a["delegator"])).fetchone()[0]
+    rcp_mid = admin.execute("SELECT id FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s", (a["tenant"], a["recipient"])).fetchone()[0]
+    set_context(admin, a["tenant"], b["org"])
+    role_id = uuid.uuid4()
+    admin.execute("INSERT INTO roles (id, tenant_id, organization_id, code, name, description, status, is_system, created_at, updated_at) VALUES (%s,%s,%s,%s,'Hidden','','active',false,now(),now())", (role_id, a["tenant"], b["org"], f"hidden-{uuid.uuid4().hex[:8]}"))
+    perm = admin.execute("SELECT id FROM permissions WHERE code='organization.site.read'").fetchone()
+    assert perm, "permission catalogue must be seeded in the migrated database"
+    admin.execute("INSERT INTO role_permissions (id, tenant_id, role_id, permission_id, created_at) VALUES (%s,%s,%s,%s,now())", (uuid.uuid4(), a["tenant"], role_id, perm[0]))
+    set_context(admin, a["tenant"])
+    scope_id = uuid.uuid4()
+    admin.execute("INSERT INTO access_scopes (id, tenant_id, organization_id, scope_type, include_descendants, label, created_at) VALUES (%s,%s,NULL,'tenant',false,'',now())", (scope_id, a["tenant"]))
+    set_context(admin, a["tenant"], b["org"])
+    assignment_id = uuid.uuid4()
+    admin.execute("INSERT INTO role_assignments (id, tenant_id, membership_id, role_id, scope_id, status, effective_from, effective_to, assigned_by_id, reason, source, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,'active',NULL,NULL,NULL,'','test',now(),now())", (assignment_id, a["tenant"], del_mid, role_id, scope_id))
+    set_context(admin, a["tenant"])
+    delegation_id = uuid.uuid4()
+    admin.execute("INSERT INTO delegations (id, tenant_id, from_assignment_id, to_membership_id, status, effective_from, effective_to, reason, created_by_id, created_at, updated_at) VALUES (%s,%s,%s,%s,'active',now()-interval '1 day',now()+interval '29 days','d36a.1 hidden-role seed',%s,now(),now())", (delegation_id, a["tenant"], assignment_id, rcp_mid, a["delegator"]))
+    return delegation_id, assignment_id, scope_id, role_id
+
+
+def test_catchall_hidden_role_classified_not_dropped(seeded):
+    """DEFECT-QA361-1: assignment visible but its role RLS-hidden must
+    produce an explicit invalid_source record in a complete report,
+    not a whole-tenant DoesNotExist failure losing all records."""
+    a, b = seeded
+    admin = connect(MIGRATOR_URL)
+    ids = None
+    try:
+        ids = _seed_hidden_role_delegation(admin, a, b)
+        hidden_id, hidden_assignment, hidden_scope, hidden_role = ids
+        set_context(admin, a["tenant"])
+        before_rows = admin.execute("SELECT id,status,updated_at,effective_to FROM delegations WHERE tenant_id=%s ORDER BY id", (a["tenant"],)).fetchall()
+        result = run_inventory_as_app("--tenant-id", str(a["tenant"]))
+        assert result.returncode == 0, result.stderr
+        report = json.loads(result.stdout)
+        assert report["complete"] is True, report["failures"]
+        assert report["total"] == 2
+        by_id = {r["legacy_id"]: r for r in report["records"]}
+        hidden = by_id[str(hidden_id)]
+        assert hidden["classification"] == "invalid_source"
+        assert "invalid_source" in hidden["conversion_blockers"]
+        assert set(hidden["reasons"]) & {"missing_source_assignment", "source_role_inaccessible"}
+        assert hidden["source_assignment_id"] == str(hidden_assignment)
+        assert hidden["permission_codes"] == []
+        assert len(hidden["fingerprint"]) == 64
+        assert str(a["delegation"]) in by_id
+        assert str(b["tenant"]) not in result.stdout
+        assert str(b["org"]) not in result.stdout
+        assert str(hidden_role) not in result.stdout
+        again = run_inventory_as_app("--tenant-id", str(a["tenant"]))
+        assert again.returncode == 0, again.stderr
+        by_id2 = {r["legacy_id"]: r for r in json.loads(again.stdout)["records"]}
+        assert by_id[str(hidden_id)]["fingerprint"] == by_id2[str(hidden_id)]["fingerprint"]
+        set_context(admin, a["tenant"])
+        after_rows = admin.execute("SELECT id,status,updated_at,effective_to FROM delegations WHERE tenant_id=%s ORDER BY id", (a["tenant"],)).fetchall()
+        assert before_rows == after_rows
+    finally:
+        if ids is not None:
+            hidden_id, hidden_assignment, hidden_scope, hidden_role = ids
+            set_context(admin, a["tenant"], b["org"])
+            admin.execute("DELETE FROM delegations WHERE id=%s", (hidden_id,))
+            admin.execute("DELETE FROM role_assignments WHERE id=%s", (hidden_assignment,))
+            admin.execute("DELETE FROM role_permissions WHERE role_id=%s", (hidden_role,))
+            admin.execute("DELETE FROM roles WHERE id=%s", (hidden_role,))
+            set_context(admin, a["tenant"])
+            admin.execute("DELETE FROM access_scopes WHERE id=%s", (hidden_scope,))
+        admin.close()

@@ -85,7 +85,12 @@ canonical JSON (``json.dumps(..., sort_keys=True, separators=(",",
 Datetimes are ISO-8601 strings (or null). The fingerprint deliberately
 excludes ``now`` and the classification itself: it proves the underlying
 record material is unchanged between inventory and a later conversion,
-which must re-classify under lock and compare fingerprints.
+which must re-classify under lock and compare fingerprints. For a
+catch-all record whose source assignment is RLS-invisible (see
+``_classify_inaccessible_source``), the source-assignment, role, scope
+and delegator fields are null and ``permission_codes`` is empty: the
+fingerprint then covers exactly the delegation's visible plain fields
+plus the recipient evidence that could be read.
 """
 
 from __future__ import annotations
@@ -93,6 +98,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection
 from django.utils import timezone
 
@@ -183,6 +189,140 @@ def _assert_pg_context(tenant_id, organization_id) -> None:
             f"Organization context mismatch: expected {expected_org!r}, "
             f"database reports {current_org!r}."
         )
+
+
+def _classify_inaccessible_source(delegation, *, now) -> dict:
+    """Classify a catch-all delegation whose source assignment cannot be
+    read in the current RLS context (D3.6a.1).
+
+    Only the delegation's own plain fields (and, when visible, the
+    recipient membership) are used. Classification precedence mirrors
+    ``_classify_one``: revoked and expired windows keep their classes;
+    anything else is ``invalid_source`` with ``missing_source_assignment``
+    -- the assignment may exist but is invisible under FORCE RLS (for
+    example a scope organization belonging to another tenant), which is
+    precisely the anomaly conversion must not touch. Never ``valid``.
+    """
+
+    from platform_core.authorization.models import DELEGATION_GRANT_MAX_DURATION
+
+    reasons: list[str] = []
+    if delegation.status == delegation.Status.REVOKED:
+        classification = REVOKED
+        reasons.append("legacy_status_revoked")
+    elif delegation.effective_to and delegation.effective_to <= now:
+        classification = EXPIRED
+        reasons.append("effective_window_ended")
+    else:
+        classification = INVALID_SOURCE
+        reasons.append("missing_source_assignment")
+
+    open_ended = delegation.effective_to is None
+    if delegation.effective_from and delegation.effective_to:
+        window_days = (
+            delegation.effective_to - delegation.effective_from
+        ).total_seconds() / 86400
+    else:
+        window_days = None
+    exceeds_max = (
+        window_days is not None
+        and (delegation.effective_to - delegation.effective_from)
+        > DELEGATION_GRANT_MAX_DURATION
+    )
+    not_yet_effective = bool(
+        delegation.effective_from and delegation.effective_from > now
+    )
+    if classification != REVOKED:
+        if open_ended:
+            reasons.append("open_ended_expiry")
+        if exceeds_max:
+            reasons.append("window_exceeds_90_days")
+
+    try:
+        recipient_membership = delegation.to_membership
+    except ObjectDoesNotExist:
+        recipient_membership = None
+    recipient_id = recipient_membership.user_id if recipient_membership else None
+
+    evidence = {
+        "delegator_tenant_membership_active": None,
+        "recipient_tenant_membership_active": (
+            bool(recipient_membership.is_active)
+            if recipient_membership is not None
+            else None
+        ),
+        "delegator_organization_membership_active": None,
+        "recipient_organization_membership_active": None,
+        "organization_status": None,
+        "unit_status": None,
+    }
+    fingerprint_data = {
+        "legacy_id": str(delegation.id),
+        "tenant_id": str(delegation.tenant_id),
+        "status": delegation.status,
+        "effective_from": _iso(delegation.effective_from),
+        "effective_to": _iso(delegation.effective_to),
+        "created_at": _iso(delegation.created_at),
+        "updated_at": _iso(delegation.updated_at),
+        "from_assignment_id": (
+            str(delegation.from_assignment_id)
+            if delegation.from_assignment_id
+            else None
+        ),
+        "to_membership_id": (
+            str(delegation.to_membership_id) if delegation.to_membership_id else None
+        ),
+        "delegator_user_id": None,
+        "recipient_user_id": str(recipient_id) if recipient_id else None,
+        "delegator_membership_id": None,
+        "recipient_membership_id": (
+            str(delegation.to_membership_id) if delegation.to_membership_id else None
+        ),
+        "source_assignment": None,
+        "role": None,
+        "permission_codes": [],
+        "scope": {"scope_type": None, "organization_id": None, "unit_id": None},
+        "evidence": evidence,
+    }
+    return {
+        "legacy_id": str(delegation.id),
+        "classification": classification,
+        "reasons": reasons,
+        "conversion_blockers": [classification],
+        "fingerprint": legacy_record_fingerprint(fingerprint_data),
+        "tenant_id": str(delegation.tenant_id),
+        "delegator_user_id": None,
+        "recipient_user_id": str(recipient_id) if recipient_id else None,
+        "delegator_membership_id": None,
+        "recipient_membership_id": (
+            str(delegation.to_membership_id) if delegation.to_membership_id else None
+        ),
+        "source_assignment_id": (
+            str(delegation.from_assignment_id)
+            if delegation.from_assignment_id
+            else None
+        ),
+        "source_assignment_status": None,
+        "source_assignment_version": None,
+        "source_role_id": None,
+        "source_role_code": None,
+        "source_role_status": None,
+        "permission_codes": [],
+        "contains_sensitive_permissions": False,
+        "scope": fingerprint_data["scope"],
+        "membership_evidence": evidence,
+        "expiry_evidence": {
+            "open_ended": open_ended,
+            "window_days": window_days,
+            "exceeds_90_day_maximum": exceeds_max,
+            "not_yet_effective": not_yet_effective,
+        },
+        "status": delegation.status,
+        "effective_from": _iso(delegation.effective_from),
+        "effective_to": _iso(delegation.effective_to),
+        "created_at": _iso(delegation.created_at),
+        "legacy_updated_at": _iso(delegation.updated_at),
+    }
 
 
 def classify_legacy_delegations(now=None, tenant_ids=None, batch_size=500) -> dict:
@@ -302,51 +442,72 @@ def classify_legacy_delegations(now=None, tenant_ids=None, batch_size=500) -> di
                         if str(delegation.id) in seen_ids:
                             continue
                         seen_ids.add(str(delegation.id))
-                        record = _classify_one(
-                            delegation,
-                            now=now,
-                            permissions=PERMISSIONS,
-                            org_status=org_status,
-                            unit_status=unit_status,
-                            active_org_memberships=active_org_memberships,
-                        )
+                        try:
+                            record = _classify_one(
+                                delegation,
+                                now=now,
+                                permissions=PERMISSIONS,
+                                org_status=org_status,
+                                unit_status=unit_status,
+                                active_org_memberships=active_org_memberships,
+                            )
+                        except ObjectDoesNotExist:
+                            # A nested source relation (role/scope/
+                            # membership) is RLS-invisible in this pass
+                            # context: classify from visible plain fields
+                            # instead of losing the whole tenant (D3.6a.1
+                            # independent-QA defect DEFECT-QA361-1).
+                            record = _classify_inaccessible_source(
+                                delegation, now=now
+                            )
                         tenant_records.append(record)
                         tenant_counts[record["classification"]] += 1
             # Catch-all: delegations whose source scope organization is not
             # among this tenant's organizations (e.g. another tenant's org
             # referenced by inconsistent data) match no per-organization
-            # pass. Fetch any unseen remainder and let _classify_one mark
-            # it invalid_source; never silently drop it.
+            # pass. Fetch any unseen remainder with a PLAIN query: joining
+            # through from_assignment (a non-nullable FK, hence an INNER
+            # JOIN) would silently drop rows whose assignment FORCE RLS
+            # hides in this tenant-only context (D3.6a.1). Records whose
+            # assignment cannot be read are classified from their visible
+            # plain fields as invalid_source; never silently drop them,
+            # and never call them valid.
             if expected_total is not None and len(seen_ids) != expected_total:
                 with tenant_context(tenant_id, None):
                     _assert_pg_context(tenant_id, None)
                     remainder = (
                         Delegation.objects.filter(tenant_id=tenant_id)
                         .exclude(id__in=list(seen_ids))
-                        .select_related(
-                            "tenant",
-                            "from_assignment__role",
-                            "from_assignment__scope",
-                            "from_assignment__membership",
-                            "to_membership",
-                        )
-                        .prefetch_related(
-                            "from_assignment__role__role_permissions__permission"
-                        )
                         .order_by("created_at", "id")
                     )
                     for delegation in remainder.iterator(chunk_size=batch_size):
                         if str(delegation.id) in seen_ids:
                             continue
                         seen_ids.add(str(delegation.id))
-                        record = _classify_one(
-                            delegation,
-                            now=now,
-                            permissions=PERMISSIONS,
-                            org_status=org_status,
-                            unit_status={},
-                            active_org_memberships=active_org_memberships,
-                        )
+                        try:
+                            _ = delegation.from_assignment  # probe; cached below
+                        except ObjectDoesNotExist:
+                            record = _classify_inaccessible_source(
+                                delegation, now=now
+                            )
+                        else:
+                            try:
+                                record = _classify_one(
+                                    delegation,
+                                    now=now,
+                                    permissions=PERMISSIONS,
+                                    org_status=org_status,
+                                    unit_status={},
+                                    active_org_memberships=active_org_memberships,
+                                )
+                            except ObjectDoesNotExist:
+                                # Assignment visible but a nested relation
+                                # (role/scope/membership) is RLS-hidden:
+                                # same plain-field classification, never
+                                # silently drop the record.
+                                record = _classify_inaccessible_source(
+                                    delegation, now=now
+                                )
                         tenant_records.append(record)
                         tenant_counts[record["classification"]] += 1
             if expected_total is not None and len(seen_ids) != expected_total:
