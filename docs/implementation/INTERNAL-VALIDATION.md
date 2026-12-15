@@ -60,6 +60,10 @@ standard and sensitive delegation lifecycle (acceptance, Tier-2
 approval, activation), suspend/reactivate/revoke, audit attribution,
 expired/invalid authorization, and privilege-escalation probes. Run
 it after a fresh `up`/`reset` (it creates governance/delegation rows).
+A repeat run against a used database fails checks gracefully rather than
+crashing: creating a site with an existing `(tenant, organization, code)`
+returns HTTP 409 `site_code_conflict` (full rollback, no partial
+audit/outbox) instead of an unhandled integrity error.
 
 ## PostgreSQL security layer
 
