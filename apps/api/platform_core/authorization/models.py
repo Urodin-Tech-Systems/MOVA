@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from platform_core.identity.models import TenantMembership
 from platform_core.organizations.models import Organization, OrganizationalUnit
@@ -271,6 +274,328 @@ class RoleAssignment(models.Model):
                 raise ValidationError(
                     {"effective_to": "Effective-to must be after effective-from."}
                 )
+
+
+# ADR-030 adopted decision 8: configurable expiry with a 90-day default and
+# maximum unless approved configuration specifies otherwise. The API slice
+# may later read configuration; the model enforces the adopted ceiling.
+DELEGATION_GRANT_MAX_DURATION = timedelta(days=90)
+
+
+class DelegationGrant(models.Model):
+    """Explicit-subset, time-bounded delegation (ADR-030, D3.3 foundation).
+
+    No evaluator or API consumes this model yet (later D3 slices). The
+    source of authority is always a direct ``RoleAssignment`` -- never
+    another DelegationGrant -- so re-delegation/chaining is structurally
+    impossible (adopted decision 9). The permission subset is explicit
+    (through rows); the source role's whole bundle is never implied
+    (decision 2). Scope is the source scope or narrower (decision 3),
+    enforced in ``clean`` where cross-row checks are needed.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending acceptance"
+        ACTIVE = "active", "Active"
+        SUSPENDED = "suspended", "Suspended"
+        REVOKED = "revoked", "Revoked"
+        EXPIRED = "expired", "Expired"
+
+    id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, related_name="delegation_grants"
+    )
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="delegation_grants",
+        null=True,
+        blank=True,
+    )
+    delegator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="delegation_grants_given",
+    )
+    delegator_membership = models.ForeignKey(
+        TenantMembership,
+        on_delete=models.PROTECT,
+        related_name="delegation_grants_given",
+    )
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="delegation_grants_received",
+    )
+    recipient_membership = models.ForeignKey(
+        TenantMembership,
+        on_delete=models.PROTECT,
+        related_name="delegation_grants_received",
+    )
+    source_assignment = models.ForeignKey(
+        RoleAssignment, on_delete=models.PROTECT, related_name="delegation_grants"
+    )
+    scope = models.ForeignKey(
+        AccessScope, on_delete=models.PROTECT, related_name="delegation_grants"
+    )
+    permissions = models.ManyToManyField(
+        Permission,
+        through="DelegationGrantPermission",
+        related_name="delegation_grants",
+    )
+    status = models.CharField(
+        max_length=32, choices=Status.choices, default=Status.PENDING
+    )
+    acceptance_required = models.BooleanField(default=True)
+    accepted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_accepted",
+        null=True,
+        blank=True,
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    effective_from = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_created",
+        null=True,
+        blank=True,
+    )
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "delegation_grants"
+        ordering = ["tenant_id", "created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "status"], name="idx_dgrant_tenant_status"),
+            models.Index(
+                fields=["tenant", "recipient", "status"], name="idx_dgrant_recipient"
+            ),
+            models.Index(
+                fields=["tenant", "delegator", "status"], name="idx_dgrant_delegator"
+            ),
+            models.Index(
+                fields=["tenant", "organization", "status"], name="idx_dgrant_tenant_org"
+            ),
+            models.Index(fields=["expires_at"], name="idx_dgrant_expires"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(delegator_id=models.F("recipient_id")),
+                name="ck_dgrant_no_self_delegation",
+            ),
+            models.CheckConstraint(
+                condition=Q(expires_at__gt=models.F("effective_from")),
+                name="ck_dgrant_expiry_after_effective",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(accepted_by__isnull=True, accepted_at__isnull=True)
+                    | Q(accepted_by__isnull=False, accepted_at__isnull=False)
+                ),
+                name="ck_dgrant_acceptance_pair",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="pending", accepted_at__isnull=False),
+                name="ck_dgrant_pending_not_accepted",
+            ),
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        errors: dict[str, list[str]] = {}
+
+        def err(field, msg):
+            errors.setdefault(field, []).append(msg)
+
+        if self.tenant_id:
+            for field, obj in (
+                ("delegator_membership", self.delegator_membership),
+                ("recipient_membership", self.recipient_membership),
+                ("source_assignment", self.source_assignment),
+                ("scope", self.scope),
+            ):
+                if obj.pk and obj.tenant_id != self.tenant_id:
+                    err(field, "Must belong to the grant tenant.")
+            if self.organization_id and self.organization.tenant_id != self.tenant_id:
+                err("organization", "Organization must belong to the grant tenant.")
+        # Identity consistency (decisions 1, 4): no self-delegation,
+        # user fields must match their memberships.
+        if self.delegator_membership_id and self.delegator_id:
+            if self.delegator_membership.user_id != self.delegator_id:
+                err("delegator", "Delegator must match delegator membership user.")
+        if self.recipient_membership_id and self.recipient_id:
+            if self.recipient_membership.user_id != self.recipient_id:
+                err("recipient", "Recipient must match recipient membership user.")
+        if self.delegator_id and self.recipient_id and self.delegator_id == self.recipient_id:
+            err("recipient", "Self-delegation is prohibited.")
+        if (
+            self.delegator_membership_id
+            and self.recipient_membership_id
+            and self.delegator_membership_id == self.recipient_membership_id
+        ):
+            err("recipient_membership", "Self-delegation is prohibited.")
+        # Source authority belongs to the delegator (decision 5); FK type
+        # (RoleAssignment only) makes chaining structurally impossible.
+        if self.source_assignment_id and self.delegator_membership_id:
+            if self.source_assignment.membership_id != self.delegator_membership_id:
+                err(
+                    "source_assignment",
+                    "Source assignment must belong to the delegator.",
+                )
+        # Scope: source scope or narrower, never broader (decision 3).
+        if self.scope_id and self.source_assignment_id:
+            self._validate_scope_narrower(err)
+        # Organization denormalisation must agree with the scope.
+        if self.scope_id:
+            scope_org = self.scope.organization_id
+            if scope_org and self.organization_id != scope_org:
+                err("organization", "Grant organization must match scope organization.")
+            if not scope_org and self.organization_id:
+                err("organization", "Tenant-scoped grant must not name an organization.")
+        # Mandatory expiry and effective window (decisions 6, 8).
+        if not self.effective_from:
+            err("effective_from", "Effective-from is required.")
+        if not self.expires_at:
+            err("expires_at", "Expiry is mandatory for delegation grants.")
+        if self.effective_from and self.expires_at:
+            if self.expires_at <= self.effective_from:
+                err("expires_at", "Expiry must be after effective-from.")
+            elif self.expires_at - self.effective_from > DELEGATION_GRANT_MAX_DURATION:
+                err("expires_at", "Delegation duration exceeds the 90-day maximum.")
+        if not (self.reason or "").strip():
+            err("reason", "A reason/justification is required.")
+        # Acceptance consistency (decision 6).
+        if bool(self.accepted_by_id) != bool(self.accepted_at):
+            err("accepted_at", "accepted_by and accepted_at must be set together.")
+        if (
+            self.status == self.Status.ACTIVE
+            and self.acceptance_required
+            and not self.accepted_at
+        ):
+            err("status", "Active grant with mandatory acceptance must be accepted.")
+        if errors:
+            raise ValidationError(errors)
+
+    def _validate_scope_narrower(self, err) -> None:
+        source_scope = self.source_assignment.scope
+        scope = self.scope
+        if scope.scope_type == AccessScope.ScopeType.SELF:
+            err("scope", "Self scope cannot be delegated.")
+            return
+        if scope.pk == source_scope.pk:
+            return
+        if source_scope.scope_type == AccessScope.ScopeType.TENANT:
+            return  # any non-self scope in the same tenant is narrower
+        if source_scope.scope_type == AccessScope.ScopeType.ORGANIZATION:
+            if scope.organization_id != source_scope.organization_id:
+                err("scope", "Delegated scope must stay within the source organization.")
+            return
+        if source_scope.scope_type == AccessScope.ScopeType.UNIT:
+            if scope.scope_type != AccessScope.ScopeType.UNIT:
+                err("scope", "Delegated scope must not be broader than the source unit scope.")
+                return
+            if scope.organization_id != source_scope.organization_id:
+                err("scope", "Delegated scope must stay within the source organization.")
+                return
+            from platform_core.organizations.structure_service import ancestor_ids
+
+            at = self.effective_from or timezone.now()
+            if scope.unit_id == source_scope.unit_id:
+                return
+            # Delegated unit must be the source unit or a descendant of it:
+            # the source unit must appear among the delegated unit's
+            # ancestors (ancestor_ids returns string IDs).
+            ancestors = ancestor_ids(scope.unit_id, scope.organization_id, at)
+            if str(source_scope.unit_id) not in ancestors:
+                err(
+                    "scope",
+                    "Delegated unit must be the source unit or a descendant of it.",
+                )
+            return
+        err("scope", "Source scope type cannot be delegated from.")
+
+    def permission_codes(self) -> list[str]:
+        return sorted(
+            DelegationGrantPermission.objects.filter(grant=self).values_list(
+                "permission__code", flat=True
+            )
+        )
+
+    @property
+    def has_sensitive_permissions(self) -> bool:
+        """Tier-2 identifiability (decision 7) without duplicating the
+        registry classification onto the row: sensitive codes are read
+        from the live Tier-3 registry."""
+        from platform_core.authorization.registry import PERMISSIONS
+
+        return any(
+            (definition := PERMISSIONS.get(code)) is not None and definition.is_sensitive
+            for code in self.permission_codes()
+        )
+
+    def validate_permission_subset(self) -> None:
+        """Explicit-subset rule (decision 2), enforced at service level
+        (M2M rows are not visible to ``clean`` before assignment)."""
+        from platform_core.authorization.registry import PERMISSIONS
+
+        codes = self.permission_codes()
+        if not codes:
+            raise ValidationError(
+                {"permissions": "Delegation requires an explicit permission subset."}
+            )
+        source_codes = set(
+            RolePermission.objects.filter(role=self.source_assignment.role).values_list(
+                "permission__code", flat=True
+            )
+        )
+        for code in codes:
+            definition = PERMISSIONS.get(code)
+            if definition is None or definition.is_platform:
+                raise ValidationError({"permissions": f"Unknown or platform permission: {code}"})
+            if code not in source_codes:
+                raise ValidationError(
+                    {"permissions": f"Permission not held via source assignment: {code}"}
+                )
+
+    def __str__(self) -> str:
+        return f"{self.delegator_id}->{self.recipient_id} ({self.status})"
+
+
+class DelegationGrantPermission(models.Model):
+    """One explicit permission in a DelegationGrant subset."""
+
+    id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, related_name="delegation_grant_permissions"
+    )
+    grant = models.ForeignKey(
+        DelegationGrant, on_delete=models.CASCADE, related_name="grant_permissions"
+    )
+    permission = models.ForeignKey(
+        Permission, on_delete=models.PROTECT, related_name="delegation_grant_permissions"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "delegation_grant_permissions"
+        ordering = ["grant_id", "permission_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["grant", "permission"], name="uniq_dgrant_permission"
+            )
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.grant_id and self.tenant_id != self.grant.tenant_id:
+            raise ValidationError({"grant": "Grant must belong to the same tenant."})
 
     def __str__(self) -> str:
         return f"{self.membership_id}:{self.role.code}"
