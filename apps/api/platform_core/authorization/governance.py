@@ -265,6 +265,11 @@ def _audit_and_outbox(
         before=before,
         after=after,
         source="governance",
+        # Governance authority is verified direct-only (D3.1: checker and
+        # grantable checks pass include_delegation=False), so governance
+        # audit events are always direct, never delegated.
+        acting_for_user_id=None,
+        delegation_id=None,
     )
     enqueue_event(
         tenant=change.tenant,
