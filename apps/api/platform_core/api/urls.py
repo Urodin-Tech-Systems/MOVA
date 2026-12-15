@@ -8,6 +8,15 @@ from platform_core.api.assignments import (
 from platform_core.api.auth import LoginView, LogoutView, SessionView
 from platform_core.api.catalog import PermissionCatalogView
 from platform_core.api.context import ContextView
+from platform_core.api.delegations import (
+    DelegationGrantAcceptView,
+    DelegationGrantDetailView,
+    DelegationGrantListCreateView,
+    DelegationGrantReactivateView,
+    DelegationGrantRevokeView,
+    DelegationGrantSuspendView,
+    DelegationGrantWithdrawView,
+)
 from platform_core.api.governance import (
     EffectiveAccessView,
     GovernanceApplyView,
@@ -103,6 +112,41 @@ urlpatterns = [
         "authorization/governance-changes/<uuid:change_id>/apply",
         GovernanceApplyView.as_view(),
         name="governance-apply",
+    ),
+    path(
+        "delegation-grants",
+        DelegationGrantListCreateView.as_view(),
+        name="delegation-grant-list-create",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>",
+        DelegationGrantDetailView.as_view(),
+        name="delegation-grant-detail",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>/accept",
+        DelegationGrantAcceptView.as_view(),
+        name="delegation-grant-accept",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>/suspend",
+        DelegationGrantSuspendView.as_view(),
+        name="delegation-grant-suspend",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>/reactivate",
+        DelegationGrantReactivateView.as_view(),
+        name="delegation-grant-reactivate",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>/revoke",
+        DelegationGrantRevokeView.as_view(),
+        name="delegation-grant-revoke",
+    ),
+    path(
+        "delegation-grants/<uuid:grant_id>/withdraw",
+        DelegationGrantWithdrawView.as_view(),
+        name="delegation-grant-withdraw",
     ),
     path("sites", SiteListCreateView.as_view(), name="site-list-create"),
     path("organization/unit-types", UnitTypeListView.as_view(), name="unit-types"),

@@ -283,15 +283,24 @@ DELEGATION_GRANT_MAX_DURATION = timedelta(days=90)
 
 
 class DelegationGrant(models.Model):
-    """Explicit-subset, time-bounded delegation (ADR-030, D3.3 foundation).
+    """Explicit-subset, time-bounded delegation (ADR-030, D3.3-D3.5).
 
-    No evaluator or API consumes this model yet (later D3 slices). The
+    D3.4 integrated this model into the evaluator (source authority is
+    revalidated at evaluation time); D3.5 adds the lifecycle APIs. The
     source of authority is always a direct ``RoleAssignment`` -- never
     another DelegationGrant -- so re-delegation/chaining is structurally
     impossible (adopted decision 9). The permission subset is explicit
     (through rows); the source role's whole bundle is never implied
     (decision 2). Scope is the source scope or narrower (decision 3),
     enforced in ``clean`` where cross-row checks are needed.
+
+    Lifecycle (D3.5, ADR-030): ``status`` is the coarse state. A grant
+    becomes ``active`` only when every required condition holds:
+    recipient acceptance is mandatory for every grant, and any grant
+    containing a sensitive permission additionally requires Tier-2
+    governance approval (``governance_change``). Neither acceptance nor
+    governance approval substitutes for the other. The derived display
+    state lives in ``delegation_service.derive_lifecycle_state``.
     """
 
     class Status(models.TextChoices):
@@ -355,6 +364,38 @@ class DelegationGrant(models.Model):
         blank=True,
     )
     accepted_at = models.DateTimeField(null=True, blank=True)
+    governance_change = models.ForeignKey(
+        "authorization.GovernanceChange",
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants",
+        null=True,
+        blank=True,
+    )
+    governance_approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_governance_approved",
+        null=True,
+        blank=True,
+    )
+    governance_approved_at = models.DateTimeField(null=True, blank=True)
+    suspended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_suspended",
+        null=True,
+        blank=True,
+    )
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_revoked",
+        null=True,
+        blank=True,
+    )
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    status_reason = models.TextField(blank=True, db_default="")
     effective_from = models.DateTimeField()
     expires_at = models.DateTimeField()
     reason = models.TextField(blank=True)
@@ -402,8 +443,40 @@ class DelegationGrant(models.Model):
                 name="ck_dgrant_acceptance_pair",
             ),
             models.CheckConstraint(
-                condition=~Q(status="pending", accepted_at__isnull=False),
-                name="ck_dgrant_pending_not_accepted",
+                # D3.5: an accepted grant awaiting Tier-2 governance (or its
+                # effective window) legitimately stays ``pending`` with
+                # acceptance recorded, so D3.3's pending-not-accepted rule
+                # is replaced by the stronger rule that ``active`` always
+                # requires acceptance when acceptance is required.
+                condition=(
+                    ~Q(status="active", acceptance_required=True)
+                    | Q(accepted_at__isnull=False)
+                ),
+                name="ck_dgrant_active_requires_acceptance",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(governance_approved_by__isnull=True, governance_approved_at__isnull=True)
+                    | Q(
+                        governance_approved_by__isnull=False,
+                        governance_approved_at__isnull=False,
+                    )
+                ),
+                name="ck_dgrant_governance_pair",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(suspended_by__isnull=True, suspended_at__isnull=True)
+                    | Q(suspended_by__isnull=False, suspended_at__isnull=False)
+                ),
+                name="ck_dgrant_suspended_pair",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(revoked_by__isnull=True, revoked_at__isnull=True)
+                    | Q(revoked_by__isnull=False, revoked_at__isnull=False)
+                ),
+                name="ck_dgrant_revoked_pair",
             ),
         ]
 
@@ -474,6 +547,17 @@ class DelegationGrant(models.Model):
         # Acceptance consistency (decision 6).
         if bool(self.accepted_by_id) != bool(self.accepted_at):
             err("accepted_at", "accepted_by and accepted_at must be set together.")
+        if bool(self.governance_approved_by_id) != bool(self.governance_approved_at):
+            err(
+                "governance_approved_at",
+                "governance_approved_by and governance_approved_at must be set together.",
+            )
+        if bool(self.suspended_by_id) != bool(self.suspended_at):
+            err("suspended_at", "suspended_by and suspended_at must be set together.")
+        if bool(self.revoked_by_id) != bool(self.revoked_at):
+            err("revoked_at", "revoked_by and revoked_at must be set together.")
+        if self.governance_change_id and self.governance_change.tenant_id != self.tenant_id:
+            err("governance_change", "Governance change must belong to the grant tenant.")
         if (
             self.status == self.Status.ACTIVE
             and self.acceptance_required
@@ -616,6 +700,7 @@ class GovernanceChange(models.Model):
         ROLE_PERMISSIONS = "role_permissions", "Role permissions"
         SENSITIVE_BOUNDARY = "sensitive_boundary", "Sensitive boundary"
         ASSIGNMENT_CREATE = "assignment_create", "Create assignment"
+        DELEGATION_GRANT = "delegation_grant", "Delegation grant"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

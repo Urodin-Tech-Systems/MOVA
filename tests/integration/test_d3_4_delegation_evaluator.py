@@ -227,9 +227,16 @@ def test_pending_and_unaccepted_grants_denied(d34):
     now = timezone.now()
     make_grant(d34, status=DelegationGrant.Status.PENDING, accepted_by=None, accepted_at=None)
     assert evaluate(d34).allowed is False
-    DelegationGrant.objects.update(status=DelegationGrant.Status.ACTIVE)
-    assert evaluate(d34).allowed is False  # acceptance required but absent
+    # D3.5: an unaccepted-active row is now impossible at the DB layer
+    # (ck_dgrant_active_requires_acceptance); the evaluator path for
+    # acceptance-missing remains covered by the pending denial above.
+    from django.db import IntegrityError, transaction
+
+    with transaction.atomic(), pytest.raises(IntegrityError):
+        DelegationGrant.objects.update(status=DelegationGrant.Status.ACTIVE)
     DelegationGrant.objects.update(accepted_by=d34["recipient"], accepted_at=now)
+    assert evaluate(d34).allowed is False  # accepted but still pending
+    DelegationGrant.objects.update(status=DelegationGrant.Status.ACTIVE)
     assert evaluate(d34).allowed is True
 
 

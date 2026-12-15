@@ -37,6 +37,7 @@ MANAGE_PERMISSION_BY_TYPE = {
     GovernanceChange.ChangeType.ROLE_PERMISSIONS: "authorization.role.manage",
     GovernanceChange.ChangeType.SENSITIVE_BOUNDARY: "organization.structure.manage",
     GovernanceChange.ChangeType.ASSIGNMENT_CREATE: "authorization.assignment.manage",
+    GovernanceChange.ChangeType.DELEGATION_GRANT: "authorization.delegation.manage",
 }
 
 
@@ -146,6 +147,31 @@ def build_preview(*, change_type, before, after, tenant) -> dict:
                 if membership
                 else []
             ),
+        }
+    if change_type == GovernanceChange.ChangeType.DELEGATION_GRANT:
+        codes = list(after.get("permission_codes") or [])
+        recipient = (
+            TenantMembership.objects.filter(id=after.get("recipient_id"), tenant=tenant)
+            .select_related("user")
+            .first()
+        )
+        # recipient_id in the snapshot is a user id; fall back to user lookup.
+        users = []
+        if recipient is not None:
+            users = [{"user_id": str(recipient.user_id), "email": recipient.user.email}]
+        elif after.get("recipient_id"):
+            from platform_core.identity.models import User
+
+            recipient_user = User.objects.filter(id=after.get("recipient_id")).first()
+            if recipient_user is not None:
+                users = [{"user_id": str(recipient_user.id), "email": recipient_user.email}]
+        return {
+            "gained_permission_codes": sorted(codes),
+            "gained_sensitive_codes": sensitive_codes(codes),
+            "affected_assignment_ids": (
+                [after["source_assignment_id"]] if after.get("source_assignment_id") else []
+            ),
+            "affected_users": users,
         }
     return {}
 
@@ -448,6 +474,28 @@ def apply_change(change: GovernanceChange, actor) -> dict:
                 "authorization.sensitive_boundary.changed",
                 "organizational_unit",
                 unit.id,
+                {**result, "governance_change_id": str(change.id)},
+            )
+            return result
+        if change.change_type == GovernanceChange.ChangeType.DELEGATION_GRANT:
+            from platform_core.authorization.delegation_service import (
+                DelegationLifecycleError,
+                apply_governance_approval,
+            )
+
+            try:
+                result = apply_governance_approval(change, actor)
+            except DelegationLifecycleError as exc:
+                raise GovernanceError(exc.code, exc.message, exc.status) from exc
+            _audit_and_outbox(
+                change,
+                actor,
+                "authorization.delegation_grant.governance_apply",
+                None,
+                {**result, "governance_change_id": str(change.id)},
+                "authorization.delegation_grant.governance_applied",
+                "delegation_grant",
+                result["id"],
                 {**result, "governance_change_id": str(change.id)},
             )
             return result

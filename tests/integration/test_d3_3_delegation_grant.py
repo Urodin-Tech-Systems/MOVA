@@ -199,9 +199,11 @@ def test_acceptance_consistency_rules(d33):
     make_grant(
         d33, status=DelegationGrant.Status.ACTIVE, acceptance_required=False
     ).full_clean()
-    # Pending must not carry acceptance metadata (DB constraint too).
-    with pytest.raises(ValidationError):
-        make_grant(d33, accepted_by=d33["recipient"], accepted_at=timezone.now()).full_clean()
+    # D3.5 superseded D3.3's pending-not-accepted rule: an accepted grant
+    # awaiting Tier-2 governance (or its effective window) legitimately
+    # stays pending with acceptance recorded. The DB constraint now
+    # requires acceptance for active grants instead (see authorization/0011).
+    make_grant(d33, accepted_by=d33["recipient"], accepted_at=timezone.now()).full_clean()
 
 
 def test_permission_subset_must_be_explicit_and_held(d33):
