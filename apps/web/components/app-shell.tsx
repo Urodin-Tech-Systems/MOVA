@@ -18,7 +18,13 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/", permission: null },
   { label: "Sites", permission: "organization.site.read", planned: true },
   { label: "Organization", href: "/organization", permission: "organization.read" },
-  { label: "Roles & assignments", permission: "authorization.role.read", planned: true },
+  {
+    label: "Structure",
+    href: "/organization/structure",
+    permission: "organization.structure.read",
+  },
+  { label: "Roles & assignments", href: "/authorization/roles", permission: "authorization.role.read" },
+  { label: "Delegations", href: "/authorization/delegations", permission: "authorization.delegation.read" },
   { label: "Audit", permission: "audit.read", planned: true },
 ];
 

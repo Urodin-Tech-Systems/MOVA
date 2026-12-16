@@ -1,4 +1,5 @@
 """Idempotent authorization bootstrap for development, migrations and tests."""
+
 from __future__ import annotations
 
 from platform_core.authorization.models import (
@@ -8,7 +9,7 @@ from platform_core.authorization.models import (
     RoleAssignment,
     RolePermission,
 )
-from platform_core.authorization.registry import PERMISSIONS, SYSTEM_ROLES
+from platform_core.authorization.registry import PERMISSIONS, SYSTEM_ROLES, classify_inheritance
 
 
 def ensure_permission_catalogue(*, using: str = "default") -> None:
@@ -20,6 +21,7 @@ def ensure_permission_catalogue(*, using: str = "default") -> None:
                 "name": definition.name,
                 "description": definition.description,
                 "is_sensitive": definition.is_sensitive,
+                "inheritance": classify_inheritance(definition),
             },
         )
 
@@ -48,11 +50,7 @@ def ensure_system_roles(tenant, *, using: str = "default") -> dict[str, Role]:
 
 
 def role_for_code(tenant, code: str, *, using: str = "default") -> Role:
-    role = (
-        Role.objects.using(using)
-        .filter(tenant=tenant, organization=None, code=code)
-        .first()
-    )
+    role = Role.objects.using(using).filter(tenant=tenant, organization=None, code=code).first()
     if role is not None:
         return role
     system = SYSTEM_ROLES.get(code)
@@ -73,11 +71,30 @@ def ensure_scope(
     organization=None,
     *,
     label: str = "",
+    unit=None,
     using: str = "default",
 ) -> AccessScope:
+    if unit is not None:
+        # D2 unit scope: organization is denormalised from the unit.
+        scope_type = AccessScope.ScopeType.UNIT
+        organization = unit.organization
+        existing = (
+            AccessScope.objects.using(using)
+            .filter(tenant=tenant, scope_type=scope_type, unit=unit)
+            .first()
+        )
+        if existing is not None:
+            return existing
+        return AccessScope.objects.using(using).create(
+            tenant=tenant,
+            scope_type=scope_type,
+            organization=organization,
+            unit=unit,
+            label=label or f"unit:{unit.code}",
+        )
     scope = (
         AccessScope.objects.using(using)
-        .filter(tenant=tenant, scope_type=scope_type, organization=organization)
+        .filter(tenant=tenant, scope_type=scope_type, organization=organization, unit__isnull=True)
         .first()
     )
     if scope is not None:
@@ -97,6 +114,7 @@ def ensure_assignment(
     *,
     scope_type: str,
     organization=None,
+    unit=None,
     source: str = "seed",
     assigned_by=None,
     using: str = "default",
@@ -106,6 +124,7 @@ def ensure_assignment(
         scope_type,
         organization,
         label=f"{scope_type}:{organization.code if organization else tenant.slug}",
+        unit=unit,
         using=using,
     )
     assignment = (
