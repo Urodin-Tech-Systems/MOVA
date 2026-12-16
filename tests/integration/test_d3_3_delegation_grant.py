@@ -41,6 +41,34 @@ from platform_core.tenants.models import Tenant
 
 @pytest.fixture()
 def d33(db):
+    # System unit types are seeded by a data migration; a transactional
+    # flush from an earlier test module can remove them, so (re)seed
+    # idempotently here (same pattern as the PostgreSQL fixtures).
+    from platform_core.organizations.models import UnitType
+
+    for code, label, can_contain, cost_bearing, is_location, is_system in (
+        ("legal_entity", "Legal entity", True, True, False, True),
+        ("division", "Division", True, True, False, True),
+        ("department", "Department", True, True, False, True),
+        ("unit", "Unit", True, True, False, True),
+        ("region", "Region", True, False, True, True),
+        ("district", "District", True, False, True, True),
+        ("branch", "Branch", True, True, True, True),
+        ("site", "Site", True, False, True, True),
+        ("warehouse", "Warehouse", True, False, True, True),
+        ("cost_centre", "Cost centre", False, True, False, True),
+        ("project", "Project (interim)", True, True, False, True),
+    ):
+        UnitType.objects.update_or_create(
+            code=code,
+            defaults={
+                "label": label,
+                "can_contain": can_contain,
+                "is_cost_bearing": cost_bearing,
+                "is_location": is_location,
+                "is_system": is_system,
+            },
+        )
     tenant = Tenant.objects.create(name="D33 Tenant", slug="d33-tenant")
     org = Organization.objects.create(tenant=tenant, name="D33 Org", code="D33ORG")
 
@@ -238,9 +266,10 @@ def test_migration_reverses_and_reapplies(d33):
     tables = connection.introspection.table_names()
     assert "delegation_grants" not in tables
     executor.loader.build_graph()
-    executor.migrate([("authorization", "0010_delegation_grants_rls")])
+    executor.migrate([("authorization", "0013_delegationconversion_rls")])
     assert "delegation_grants" in connection.introspection.table_names()
     assert "delegation_grant_permissions" in connection.introspection.table_names()
+    assert "delegation_conversions" in connection.introspection.table_names()
 
 
 # --- Legacy inventory -----------------------------------------------------

@@ -815,3 +815,233 @@ class Delegation(models.Model):
                 raise ValidationError(
                     {"effective_to": "Effective-to must be after effective-from."}
                 )
+
+
+class DelegationConversion(models.Model):
+    """D3.6b conversion provenance: separate relationship linking a legacy
+    whole-bundle ``Delegation`` to the explicit-subset ``DelegationGrant``
+    that replaces it (ADR-030 S0 technical direction).
+
+    This table exists so conversion lifecycle audit events can stay
+    *direct* (all ``AuditEvent`` attribution fields NULL): the existing
+    XOR constraint ``ck_audit_acting_pair`` (all-NULL direct, or
+    ``acting_for`` plus exactly one of legacy/new reference) is preserved
+    unchanged, and conversion events link legacy record, resulting grant,
+    fingerprint and correlation through this row instead.
+
+    S1 scope: ``prepared`` -> ``linked`` -> ``aborted`` (drifted
+    preparations superseded by an attested re-preparation). Activation,
+    deadline closure and legacy revocation are later slices; a linked
+    grant is held from activation by ``delegation_service`` until then.
+
+    Re-preparation attestation fields (``reprep_attestation_*``) are
+    evidence METADATA ONLY: attestor identity, attestation timestamp and
+    the SHA-256 of the exact prepared snapshot payload. This system
+    produces and verifies NO cryptographic signature; field names and
+    docs must never claim otherwise.
+    """
+
+    class Status(models.TextChoices):
+        PREPARED = "prepared", "Prepared"
+        LINKED = "linked", "Linked to grant"
+        ABORTED = "aborted", "Aborted (superseded)"
+
+    id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, related_name="delegation_conversions"
+    )
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="delegation_conversions",
+        null=True,
+        blank=True,
+    )
+    legacy_delegation = models.ForeignKey(
+        Delegation, on_delete=models.PROTECT, related_name="conversion_records"
+    )
+    resulting_grant = models.ForeignKey(
+        DelegationGrant,
+        on_delete=models.PROTECT,
+        related_name="conversion_record",
+        null=True,
+        blank=True,
+    )
+    source_assignment = models.ForeignKey(
+        RoleAssignment,
+        on_delete=models.PROTECT,
+        related_name="delegation_conversions",
+        null=True,
+        blank=True,
+    )
+    scope = models.ForeignKey(
+        AccessScope,
+        on_delete=models.PROTECT,
+        related_name="delegation_conversions",
+        null=True,
+        blank=True,
+    )
+    status = models.CharField(max_length=32, choices=Status.choices, default=Status.PREPARED)
+    classification = models.CharField(max_length=48)
+    conversion_blockers = models.JSONField(default=list, blank=True)
+    fingerprint = models.CharField(max_length=64)
+    fingerprint_payload = models.JSONField(default=dict, blank=True)
+    permission_codes = models.JSONField(default=list, blank=True)
+    prepared_snapshot = models.JSONField(default=dict, blank=True)
+    prepared_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="delegation_conversions_prepared",
+    )
+    reprep_attestation_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="delegation_conversions_attested",
+        null=True,
+        blank=True,
+    )
+    reprep_attested_at = models.DateTimeField(null=True, blank=True)
+    reprep_snapshot_sha256 = models.CharField(max_length=64, blank=True, db_default="")
+    linked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_conversions_linked",
+        null=True,
+        blank=True,
+    )
+    linked_at = models.DateTimeField(null=True, blank=True)
+    correlation_id = models.CharField(max_length=128, blank=True, db_default="")
+    status_reason = models.TextField(blank=True, db_default="")
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "delegation_conversions"
+        ordering = ["tenant_id", "created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "status"], name="idx_dconv_tenant_status"),
+            models.Index(
+                fields=["tenant", "legacy_delegation", "status"],
+                name="idx_dconv_legacy_status",
+            ),
+            models.Index(
+                fields=["tenant", "organization", "status"],
+                name="idx_dconv_tenant_org",
+            ),
+        ]
+        constraints = [
+            # Exactly one active (prepared/linked) conversion per legacy
+            # record. ABORTED rows are outside the partial index, so
+            # unlimited aborted history is preserved (R11).
+            models.UniqueConstraint(
+                fields=["legacy_delegation"],
+                condition=Q(status__in=["prepared", "linked"]),
+                name="uniq_active_conversion_per_legacy",
+            ),
+            # A grant can be the result of at most one conversion.
+            models.UniqueConstraint(
+                fields=["resulting_grant"],
+                condition=Q(resulting_grant__isnull=False),
+                name="uniq_conversion_per_grant",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="prepared", resulting_grant__isnull=True)
+                    | Q(status="linked", resulting_grant__isnull=False)
+                    | Q(status="aborted")
+                ),
+                name="ck_dconv_status_grant_pair",
+            ),
+            models.CheckConstraint(
+                condition=Q(fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="ck_dconv_fingerprint_format",
+            ),
+            # Attestation is all-or-nothing metadata (see class docstring).
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        reprep_attestation_by__isnull=True,
+                        reprep_attested_at__isnull=True,
+                        reprep_snapshot_sha256="",
+                    )
+                    | Q(
+                        reprep_attestation_by__isnull=False,
+                        reprep_attested_at__isnull=False,
+                        reprep_snapshot_sha256__regex=r"^[0-9a-f]{64}$",
+                    )
+                ),
+                name="ck_dconv_attestation_complete",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(reprep_attestation_by__isnull=True)
+                    | ~Q(reprep_attestation_by=models.F("prepared_by"))
+                ),
+                name="ck_dconv_attestor_not_preparer",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(linked_by__isnull=True, linked_at__isnull=True)
+                    | Q(linked_by__isnull=False, linked_at__isnull=False)
+                ),
+                name="ck_dconv_linked_pair",
+            ),
+        ]
+
+    def clean(self) -> None:
+        # NOTE: cross-row tenant consistency below is service-level
+        # validation (full_clean is called by conversion_service before
+        # every write). It is NOT a single-table database constraint;
+        # the database-enforced invariants are the Meta constraints
+        # above plus FORCE RLS.
+        super().clean()
+        errors: dict[str, list[str]] = {}
+
+        def err(field, msg):
+            errors.setdefault(field, []).append(msg)
+
+        if self.tenant_id:
+            for field, obj in (
+                ("legacy_delegation", self.legacy_delegation),
+                ("resulting_grant", self.resulting_grant),
+                ("source_assignment", self.source_assignment),
+                ("scope", self.scope),
+            ):
+                if obj is not None and obj.pk and obj.tenant_id != self.tenant_id:
+                    err(field, "Must belong to the conversion tenant.")
+            if self.organization_id and self.organization.tenant_id != self.tenant_id:
+                err("organization", "Organization must belong to the conversion tenant.")
+        if self.organization_id and self.resulting_grant_id:
+            if self.resulting_grant.organization_id != self.organization_id:
+                err("resulting_grant", "Grant organization must match conversion organization.")
+        if self.organization_id and self.source_assignment_id and self.source_assignment.scope_id:
+            if self.source_assignment.scope.organization_id != self.organization_id:
+                err(
+                    "source_assignment",
+                    "Source scope organization must match conversion organization.",
+                )
+        if self.status == self.Status.PREPARED and self.resulting_grant_id:
+            err("resulting_grant", "Prepared conversion must not name a grant yet.")
+        if self.status == self.Status.LINKED and not self.resulting_grant_id:
+            err("resulting_grant", "Linked conversion must name its grant.")
+        # NOTE: reprep_snapshot_sha256 uses db_default, so on an unsaved
+        # instance it holds a DatabaseDefault sentinel (truthy, not a str).
+        attestation_parts = [
+            bool(self.reprep_attestation_by_id),
+            bool(self.reprep_attested_at),
+            isinstance(self.reprep_snapshot_sha256, str)
+            and bool(self.reprep_snapshot_sha256),
+        ]
+        if any(attestation_parts) and not all(attestation_parts):
+            err(
+                "reprep_attestation_by",
+                "Attestation user, timestamp and snapshot hash must be set together.",
+            )
+        if self.reprep_attestation_by_id and self.reprep_attestation_by_id == self.prepared_by_id:
+            err("reprep_attestation_by", "Attestor must differ from the preparer.")
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return f"conversion:{self.legacy_delegation_id} ({self.status})"

@@ -296,6 +296,20 @@ def _activation_blocker(grant, codes, now) -> str | None:
     """None when the grant may activate right now, else a short reason."""
     if grant.status != DelegationGrant.Status.PENDING:
         return "not_pending"
+    # D3.6b S1 safety hold: a grant linked to a conversion provenance row
+    # must never activate through the plain D3.5 paths while the legacy
+    # whole-bundle delegation is still active (that would grant the
+    # union of both authorities). Atomic activation + legacy revocation
+    # is a later slice (S2); until then linked grants stay pending.
+    # This query is the single choke point: every activation path
+    # (`_maybe_activate_locked` callers and the direct `reactivate`
+    # transition) consults `_activation_blocker` first.
+    from platform_core.authorization.models import DelegationConversion
+
+    if DelegationConversion.objects.filter(
+        resulting_grant_id=grant.id, status=DelegationConversion.Status.LINKED
+    ).exists():
+        return "awaiting_conversion_activation"
     if grant.acceptance_required and not (
         grant.accepted_at and grant.accepted_by_id == grant.recipient_id
     ):
