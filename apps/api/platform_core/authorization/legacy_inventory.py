@@ -191,7 +191,7 @@ def _assert_pg_context(tenant_id, organization_id) -> None:
         )
 
 
-def _classify_inaccessible_source(delegation, *, now) -> dict:
+def _classify_inaccessible_source(delegation, *, now, include_fingerprint_payload=False) -> dict:
     """Classify a catch-all delegation whose source assignment cannot be
     read in the current RLS context (D3.6a.1).
 
@@ -284,7 +284,7 @@ def _classify_inaccessible_source(delegation, *, now) -> dict:
         "scope": {"scope_type": None, "organization_id": None, "unit_id": None},
         "evidence": evidence,
     }
-    return {
+    result = {
         "legacy_id": str(delegation.id),
         "classification": classification,
         "reasons": reasons,
@@ -323,6 +323,77 @@ def _classify_inaccessible_source(delegation, *, now) -> dict:
         "created_at": _iso(delegation.created_at),
         "legacy_updated_at": _iso(delegation.updated_at),
     }
+    if include_fingerprint_payload:
+        result["fingerprint_payload"] = fingerprint_data
+    return result
+
+
+def classify_one_legacy_delegation(*, tenant_id, legacy_id, organization_id=None, now=None) -> dict:
+    """Classify a single legacy record (D3.6b S1 preparation support).
+
+    The caller must already be inside the correct ``tenant_context``
+    (tenant, and organization when the source scope is org-bound) and,
+    for conversion preparation, inside the transaction that holds the
+    legacy row lock. This helper builds the same per-tenant evidence
+    maps as the batch inventory and applies the same
+    ``_classify_one`` / ``_classify_inaccessible_source`` logic, so the
+    classification and fingerprint are identical to the batch report
+    for the same record at the same ``now``. The returned record also
+    carries ``fingerprint_payload`` (the exact canonical dict hashed),
+    which the batch report does not expose.
+    """
+    from platform_core.authorization.models import Delegation
+    from platform_core.authorization.registry import PERMISSIONS
+    from platform_core.identity.models import OrganizationMembership
+    from platform_core.organizations.models import Organization, OrganizationalUnit
+
+    now = now or timezone.now()
+    delegation = (
+        Delegation.objects.filter(tenant_id=tenant_id, id=legacy_id)
+        .select_related(
+            "tenant",
+            "from_assignment__role",
+            "from_assignment__scope",
+            "from_assignment__membership",
+            "to_membership",
+        )
+        .prefetch_related("from_assignment__role__role_permissions__permission")
+        .first()
+    )
+    if delegation is None:
+        raise ObjectDoesNotExist("Legacy delegation not found in the active tenant context.")
+    org_status = {
+        str(org_id): status
+        for org_id, status in Organization.objects.filter(tenant_id=tenant_id).values_list(
+            "id", "status"
+        )
+    }
+    active_org_memberships = {
+        (str(org_id), str(user_id))
+        for org_id, user_id in OrganizationMembership.objects.filter(
+            tenant_id=tenant_id, is_active=True
+        ).values_list("organization_id", "user_id")
+    }
+    unit_status: dict[str, str] = {}
+    if organization_id is not None:
+        unit_status = {
+            str(unit_id): status
+            for unit_id, status in OrganizationalUnit.objects.filter(
+                tenant_id=tenant_id, organization_id=organization_id
+            ).values_list("id", "status")
+        }
+    try:
+        return _classify_one(
+            delegation,
+            now=now,
+            permissions=PERMISSIONS,
+            org_status=org_status,
+            unit_status=unit_status,
+            active_org_memberships=active_org_memberships,
+            include_fingerprint_payload=True,
+        )
+    except ObjectDoesNotExist:
+        return _classify_inaccessible_source(delegation, now=now, include_fingerprint_payload=True)
 
 
 def classify_legacy_delegations(now=None, tenant_ids=None, batch_size=500) -> dict:
@@ -570,7 +641,7 @@ def classify_legacy_delegations(now=None, tenant_ids=None, batch_size=500) -> di
 
 
 def _classify_one(delegation, *, now, permissions, org_status, unit_status,
-                  active_org_memberships) -> dict:
+                  active_org_memberships, include_fingerprint_payload=False) -> dict:
     from platform_core.authorization.models import DELEGATION_GRANT_MAX_DURATION
 
     reasons: list[str] = []
@@ -796,7 +867,7 @@ def _classify_one(delegation, *, now, permissions, org_status, unit_status,
         },
         "evidence": evidence,
     }
-    return {
+    result = {
         "legacy_id": str(delegation.id),
         "classification": classification,
         "reasons": reasons,
@@ -836,3 +907,6 @@ def _classify_one(delegation, *, now, permissions, org_status, unit_status,
         "created_at": _iso(delegation.created_at),
         "legacy_updated_at": _iso(delegation.updated_at),
     }
+    if include_fingerprint_payload:
+        result["fingerprint_payload"] = fingerprint_data
+    return result

@@ -4,12 +4,18 @@
 implemented and merged through D3.6a.1 (D3.5 via PR #23 `d2d831a`;
 D3.6a via PR #24 `5da398b`; D3.6a.1 via PR #25 `50642ee`); Internal
 Validation v0.1 merged via PR #26 (`12b2ff4`) and docs QA closeout via
-PR #27 (`91ee2fa`). D3.6b S0 decision record (R1–R11 in ADR-030) is in
-PR #28, pending review — S1–S6 implementation not started and not
-deployed/released. Earlier: D2 merged via PR #18 (`b9de5af`); D1 merged
-via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
+PR #27 (`91ee2fa`). D3.6b S0 decision record (R1–R11 in ADR-030) merged
+via PR #28 (`e47ac00`). D3.6b S1 (conversion provenance, preparation &
+linkage) is implemented on branch
+`feat/1.2-d3.6b-s1-conversion-provenance` — implementer verification and
+independent FCC QA (round 2) PASS; not committed, merged or
+deployed/released. S2–S6 not started. Production prerequisites (named
+operator, separate approver, alert owner, email-provider ownership,
+scheduler/heartbeat monitoring, PITR verification, missed-heartbeat
+drill) remain TBD blockers. Earlier: D2 merged via PR #18 (`b9de5af`);
+D1 merged via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
 Architecture v2.1 consolidation merged (`e694592`)
-**Last updated:** 2026-12-15
+**Last updated:** 2026-12-16
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
