@@ -35,6 +35,22 @@ Decisions already accepted in MOVA Architecture v2.0 are recorded here and are n
 | ADR-022 | ID and money/time representation | UUIDv7 helper; Decimal + UTC conventions |
 | ADR-023 | Observability and correlation IDs | Structured JSON logs + request correlation ID |
 | ADR-024 | Tenant provisioning and seed strategy | Management command for local/dev seeding |
-| ADR-025 | Configuration versioning data model | Phase 1 |
+| ADR-025 | Configuration versioning data model | **Superseded by ADR-034** (with ADR-028/032) in Architecture v2.1 |
 | ADR-026 | Offline sync protocol | Phase 5 |
 | ADR-027 | Container and deployment profiles | Compose development only |
+
+## Accepted in Architecture v2.1 (2026-12-13)
+
+| ADR | Decision | Status |
+|---|---|---|
+| [ADR-28](ADR-028.md) | Organisational structure and typed relationships | Accepted |
+| [ADR-29](ADR-029.md) | Unit scopes, inheritance and RLS boundary | Accepted |
+| [ADR-30](ADR-030.md) | Delegation redesign; whole-role delegation prohibited - blocks any delegation API | Accepted |
+| [ADR-31](ADR-031.md) | Approval authority as a separate governed assignment | Accepted |
+| [ADR-32](ADR-032.md) | Workflow definitions, immutable publication, transaction snapshots | Accepted |
+| [ADR-33](ADR-033.md) | Hierarchy traversal: placements + recursive CTE; closure table deferred with trigger | Accepted |
+| [ADR-34](ADR-034.md) | Configuration governance tiers and publication | Accepted |
+| [ADR-35](ADR-035.md) | Module catalogue, tenant entitlements, organisation activation, dependencies | Accepted |
+| [ADR-36](ADR-036.md) | Domain ownership/integration: People, Timesheets, Payroll, Projects, Finance | Accepted |
+
+Individual ADR files for ADR-001 to ADR-027 are not recreated; the tables above remain their record. ADR-001 to ADR-013 remain authoritative (Architecture v2.0 Section 32 / v2.1 Section 15). ADR-020 (durable worker) remains open and blocks workflow execution timers/escalation, not definitions or D1.

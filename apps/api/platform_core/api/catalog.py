@@ -18,6 +18,7 @@ class PermissionRowSerializer(serializers.Serializer):
     is_sensitive = serializers.BooleanField()
     requires_organization = serializers.BooleanField()
     is_platform = serializers.BooleanField()
+    inheritance = serializers.CharField(required=False)
 
 
 class PermissionCatalogResponseSerializer(serializers.Serializer):
@@ -43,10 +44,9 @@ class PermissionCatalogView(APIView):
                     "name": permission.name,
                     "description": permission.description,
                     "is_sensitive": permission.is_sensitive,
-                    "requires_organization": bool(
-                        definition and definition.requires_organization
-                    ),
+                    "requires_organization": bool(definition and definition.requires_organization),
                     "is_platform": bool(definition and definition.is_platform),
+                    "inheritance": getattr(permission, "inheritance", "none") or "none",
                 }
             )
         return Response({"results": rows})
