@@ -1,9 +1,21 @@
 # MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2 Slice C merged to `main` via PR #13
-(merge commit `0708b1b`, 2026-12-13) with all required remote CI checks
-passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 consolidation (ADR-028..036, module catalogue) in documentation PR - not deployed/released
-**Last updated:** 2026-12-13
+**Stage:** Phase 1, Increment 1.2-D3 (DelegationGrant lifecycle)
+implemented and merged through D3.6a.1 (D3.5 via PR #23 `d2d831a`;
+D3.6a via PR #24 `5da398b`; D3.6a.1 via PR #25 `50642ee`); Internal
+Validation v0.1 merged via PR #26 (`12b2ff4`) and docs QA closeout via
+PR #27 (`91ee2fa`). D3.6b S0 decision record (R1–R11 in ADR-030) merged
+via PR #28 (`e47ac00`). D3.6b S1 (conversion provenance, preparation &
+linkage) is implemented on branch
+`feat/1.2-d3.6b-s1-conversion-provenance` — implementer verification and
+independent FCC QA (round 2) PASS; not committed, merged or
+deployed/released. S2–S6 not started. Production prerequisites (named
+operator, separate approver, alert owner, email-provider ownership,
+scheduler/heartbeat monitoring, PITR verification, missed-heartbeat
+drill) remain TBD blockers. Earlier: D2 merged via PR #18 (`b9de5af`);
+D1 merged via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
+Architecture v2.1 consolidation merged (`e694592`)
+**Last updated:** 2026-12-16
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
@@ -148,6 +160,43 @@ passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 cons
   saved through the real form (success message, `PATCH` 200) and
   confirmed persisted by a subsequent `GET`. Genuine screenshots in
   `docs/implementation/screenshots/`. Not deployed or released.
+- Increment 1.2-D1 - Organisational Structure Foundation (implemented and
+  verified locally, 2026-12-14; D1.1-D1.7): platform-seeded unit types and
+  organisational units with a designated `legal_entity` root per
+  organization; effective-dated `UnitPlacement` hierarchy (half-open
+  intervals, interval-preserving moves, recursive-CTE traversal, cycle
+  prevention by service check under a per-organization PostgreSQL advisory
+  transaction lock, a database cycle trigger as defence in depth, and
+  Tier-2 reason required for large-subtree moves); typed non-structural
+  `UnitRelationship`s that never affect containment; `Site.home_unit`
+  with an idempotent, reversible backfill (seed types -> root units ->
+  site units -> link); effective-dated `UnitAssignment` (one primary
+  member assignment per user+organization, one manager per unit per
+  instant) and `ReportingLine` (routing only - authorization code never
+  reads it, enforced by test); new permissions
+  `organization.structure.read/.manage` and
+  `organization.unit_assignment.read/.manage` enforced server-side with
+  tenant/organization isolation, PostgreSQL FORCE RLS on all five new
+  tables, audit before/after and transactional outbox events (none for
+  no-op updates); minimal `/organization/structure` frontend (tree with
+  as-of date, unit create/edit/move, relationships, assignments and
+  reporting lines) behind the established same-origin session/CSRF proxy.
+  Local verification: 97 backend unit/integration tests passed (25 new
+  D1 tests), 20 PostgreSQL RLS/security tests passed plus the real
+  `move_unit` concurrent-opposing-moves service test passed on a
+  PostgreSQL test database (exactly one winner, acyclic tree), Ruff,
+  Django check, migration-drift check and OpenAPI validation passed,
+  frontend 37 tests + lint + typecheck + production build passed.
+  Browser verification in real Chrome against the running local app
+  (production Next.js build + Django dev server): admin login, structure
+  load, unit create/rename/move, duplicate-code validation error,
+  persistence after reload, assignment and reporting-line creation, and
+  a read-only member account seeing the tree with no management controls
+  and its create attempt denied with HTTP 403 by the API. Genuine
+  screenshots: `docs/implementation/screenshots/structure-*.png`.
+  Explicitly not in D1: unit scopes/role inheritance (D2), approval
+  authority and any delegation API (D3, ADR-030 gate), workflow (D4),
+  module activation (D5), unit-level RLS.
 
 ## Implemented, not yet verified
 
@@ -158,11 +207,11 @@ passing; post-merge closeout merged via PR #14 (8dea00c); Architecture v2.1 cons
 
 ## Planned
 
-- **Next implementation: Increment 1.2-D1 - Organisational Structure Foundation**
-  (unit types/units/placements/relationships, UnitAssignment/ReportingLine,
-  Site.home_unit backfill; ADR-028/033). Planned in the D1 hand-off from the
-  v2.1 documentation task; **not started**.
-- Phase 1 platform-core increments after D1: D2 unit scopes/role admin, D3
+- **Next implementation: Increment 1.2-D2 - Unit scopes + role administration**
+  (generalised `AccessScope` unit kinds, per-permission inheritance,
+  `sensitive_boundary`, role editor/effective-access preview; ADR-029/034).
+  D1 above must merge first.
+- Phase 1 platform-core increments after D2: D3
   approval authority + ADR-030 safe delegation (no delegation API before it),
   D4 workflow definitions, module entitlement/activation, audit viewer,
   documents, forms, notifications.
@@ -186,10 +235,83 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Architecture v2.1 consolidation (this documentation change, based on verified
-`main` `8dea00c`), ADR-028..036: no application code changed and **D1 was not
-started**. Next approved action: implement **Increment 1.2-D1 -
-Organisational Structure Foundation** from the approved D1 hand-off plan
-(maintained with the v2.1 PR) under a separate BUILD task. (CI-1 follow-up
-merged as PR #10, `15764f9`; Slice B merged as PR #11, `8426f1c`; Slice C
-merged as PR #13, `0708b1b`; Slice C closeout PR #14, `8dea00c`.)
+Merge Increment 1.2-D2 (this change) through the normal protected pull
+request once required CI checks pass; then synchronize local `main`.
+Next approved action after that: **Increment 1.2-D3 - Approval authority +
+safe delegation** under a separate BUILD task.
+
+## Increment 1.2-D2 — implemented and verified locally (merge pending)
+
+- D2.1 unit-scope `AccessScope` kind: exactly-one-target DB constraint,
+  tenant/org/unit consistency, unique unit scope, idempotent
+  `ensure_scope(unit)`, status validation; tenant/org/self unchanged.
+- D2.2 Tier-3 inheritance in the permission registry (sensitive→`none`,
+  non-sensitive read→`read`, other→`manage`; `manage` never grants distinct
+  read codes); ancestor/subtree evaluation via D1 services; ReportingLine
+  has no authorization effect.
+- D2.3 versioned `sensitive_boundary` on organisational units blocking
+  inherited sensitive reach across the boundary (exact/below-boundary and
+  tenant/org access unchanged); boundary path snapshot in audit evidence.
+- D2.4 organisation role/assignment administration with minimal Tier-2
+  `GovernanceChange` maker-checker (backend-enforced maker≠checker,
+  optimistic version → 409 on stale, impact preview, audit+outbox atomic);
+  pure removals/revocations immediate; system roles immutable here.
+- D2.5 read-only effective-access inspection with reason codes and source
+  tagging (direct vs `legacy_delegation`, ADR-030 limitation deferred to D3).
+- D2.6 `/authorization/roles` UI + boundary proposal on the structure page;
+  real-Chrome browser verification with screenshots (see
+  `docs/implementation/D2-UNIT-SCOPES-ROLE-ADMINISTRATION-PLAN.md`).
+- Verification 2026-12-14: ruff/check/migration-drift passed; 121 backend
+  unit/integration tests passed; 28 PostgreSQL RLS tests passed (1 skipped:
+  Django-on-PG concurrency variant needs `TEST_DATABASE_URL`); frontend
+  lint/typecheck passed, 41 tests passed, production build passed.
+  Not deployed or released.
+
+## Internal Validation v0.1 - implemented and merged (PR #26)
+
+- Disposable validation environment lifecycle (`validation_env up|reset|down|status`)
+  for the dedicated `mova_validation` PostgreSQL database with explicit-marker,
+  name-pattern, local-host and production-refusal guards; migrations run as
+  schema owner and the restricted `mova_app` role receives least-privilege
+  grants (audit remains append-only). The ordinary development database is
+  never targeted.
+- Versioned demo scenario v1: two tenants, multiple organizations/units/sites,
+  13 fictional users across membership/assignment lifecycle states, system and
+  custom roles with tenant/organization/unit scopes, seeded through existing
+  bootstrap/structure services under tenant context.
+- Real-API scenario runner (`validation_scenario`, as `mova_app`): 13 checks
+  covering direct/inherited access, scope and sensitive-boundary denial,
+  tenant isolation, governance maker-checker, standard and sensitive
+  delegation lifecycle, audit/outbox attribution, expired/invalid
+  authorization, and privilege-escalation probes with persisted-state
+  assertions. PostgreSQL FORCE RLS security layer
+  (`tests/security/test_validation_rls.py`, `mova_app`, gated and never faked).
+- QA-found defect fixed: duplicate site code on POST /api/v1/sites now returns
+  HTTP 409 `site_code_conflict` (full rollback) instead of an unhandled 500,
+  with regression test. Independent FCC QA first pass verdict was FAIL on
+  that defect. Independent re-verification (round 2): reset exit 0, status
+  2 tenants/13 users, scenario 13/13 PASS exit 0, duplicate-site probe
+  graceful 409 with no crash, PostgreSQL RLS 5/5 PASS as `mova_app`;
+  verdict PASS for those steps (ruff/`manage.py check` not executed by the
+  tester; implementer evidence: ruff clean, check 0 issues,
+  migration-drift clean).
+- `AGENTS.md` standard process made explicit (Plan -> Build -> Implementer
+  tests -> Independent FCC QA -> Defect resolution -> Independent
+  re-verification -> Review -> Commit -> PR -> CI -> Merge). Operator guide:
+  `docs/implementation/INTERNAL-VALIDATION.md`. Browser/Playwright validation
+  deferred to the next increment. Not deployed or released; no production
+  systems or data touched; no migrations added.
+
+## Increment 1.2-D3.6b S0 - decision record (2026-12-15)
+
+- **Recorded (documentation only):** product-owner approved D3.6b decisions
+  R1-R11, technical direction, and production prerequisites in ADR-030
+  ("D3.6b S0 decision record"), supplementing the original eight D3.6
+  migration decisions unchanged. No code or schema changes; S1-S6 not
+  authorized.
+- **Blocked (production prerequisites, TBD):** named operator, separate
+  approver, alert owner; email-provider ownership; automated sweep
+  scheduling (six-hourly during live cohorts, daily report-only
+  otherwise) with persistent run evidence; scheduler-failure and
+  heartbeat monitoring with overdue/dead-letter alerting; deliberate
+  missed-heartbeat drill. Exact-at-deadline revocation is not guaranteed.

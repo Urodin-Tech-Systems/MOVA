@@ -848,3 +848,215 @@ object storage, ADR-026 offline sync, ADR-027 deployment profiles remain
 open. Unit-level RLS (ADR-029) and closure table (ADR-033) deferred with
 named revisit triggers. Timesheet/Payroll statutory and donor-rule packs
 require specialist validation before any implementation claim.
+
+---
+
+## 2026-12-14 — Increment 1.2-D1 Organisational Structure Foundation (D1.1–D1.7)
+
+### Objective and starting point
+
+Complete the approved D1 foundation from the actual working tree. Inspection
+found a substantial uncommitted previous-session implementation on branch
+`feature/d1-org-structure` (based on `main` `7e54595`); it was audited file by
+file against the D1 plan, completed where broken, and not recreated. Known
+defects found and fixed in this session: frontend lint failure
+(`react-hooks/set-state-in-effect` on the structure page, refactored to the
+established organization-page pattern with `reloadKey` + cancelled-flag fetch),
+a stray generated `d1-schema.yaml`/`package.json` at repo root (removed,
+untracked scratch), and hardening gaps (below). Protected local items
+preserved unstaged/uncommitted: `apps/web/next-env.d.ts`, `.codex/`.
+
+### Work completed (D1.1–D1.7)
+
+- D1.1: platform-seeded `UnitType` catalogue (11 codes, immutable codes,
+  capability flags); `OrganizationalUnit` with tenant+organization ownership
+  (immutable through the API — PATCH accepts only name/status), unique active
+  code per organization, designated `legal_entity` root (`ROOT`) per
+  organization that cannot be retired or moved, retire-never-delete.
+- D1.2: `UnitPlacement` half-open `[valid_from, valid_to)` edges as sole
+  hierarchy truth (ADR-033, no closure table). Moves are interval-preserving
+  splits (backdated/future-dated safe, history retained). Cycle prevention:
+  recursive-CTE subtree check re-run **after** acquiring a per-organization
+  `pg_advisory_xact_lock` (service hardening added this session: Tier-2
+  large-subtree (>25) reason requirement and root creation are also
+  re-checked/serialized under that lock), plus a PostgreSQL
+  `BEFORE INSERT/UPDATE` cycle-trigger as defence in depth. Traversal via
+  recursive CTE on PostgreSQL, ORM walk elsewhere.
+- D1.3: typed `UnitRelationship` (supports/operates/serves/hosts/funded_by/
+  administratively_attached_to/functional_for) with overlap rejection;
+  proven by test not to affect the tree.
+- D1.4: `Site.home_unit` (tenant/org consistency validated); single
+  deterministic backfill in migration `organizations.0003` — seed types →
+  create one root per organization (+placement) → create `site:<code>` unit
+  per Site (+placement) → link `Site.home_unit` — `get_or_create` on natural
+  keys (idempotent), reverse unlinks and removes only D1-created
+  roots/site-units/types while preserving Site records. `seed_development`
+  follows the same sequence. Existing Site API unchanged except serializing
+  `home_unit_id`.
+- D1.5: effective-dated `UnitAssignment` (member/manager/deputy/acting/
+  functional/operational/project_member-reserved kinds; same user+unit+kind
+  overlap rejected; one primary *member* assignment per user+organization at
+  an instant; at most one manager — and one acting manager — per unit per
+  instant, all checked under the org lock) and `ReportingLine`
+  (solid/dotted, self-report rejected). Reporting lines are never read by
+  authorization code (grep test + behavioral test). Assignments require an
+  active organization membership for the target user.
+- D1.6: permissions `organization.structure.read/.manage`,
+  `organization.unit_assignment.read/.manage` (registry + migration
+  `authorization.0005` granting system owner/admin; read-only system *member*
+  role receives the `.read` codes). FORCE RLS + `mova_app` grants on all five
+  new tables (`organizational_units`, `unit_placements`,
+  `unit_relationships`, `unit_assignments`, `reporting_lines`); `UnitType`
+  is SELECT-only for `mova_app`. Server-resolved context only — client
+  tenant/organization/ownership values are never trusted. Audit
+  before/after + transactional outbox per change, none for no-op PATCH.
+  Endpoints: `GET organization/unit-types|units|structure/tree|unit-relationships|unit-assignments|reporting-lines|members`,
+  `POST organization/units`, `PATCH organization/units/<id>`,
+  `POST organization/units/<id>/move` (Tier-2 reason), assignment
+  create/end, reporting-line create. **No delegation API added** (ADR-030
+  gate preserved); no role/permission inheritance; no unit-level RLS.
+- D1.7: `/organization/structure` page (same-origin proxy, session +
+  CSRF client): as-of-date tree, unit create/edit/move, relationships list,
+  assignments (create/end), reporting lines (create/list); permission-aware
+  presentation only. Nav entry “Structure” gated by
+  `organization.structure.read`.
+
+### Commands executed and results (2026-12-14, local workspace)
+
+```text
+ruff check apps/api tests                         All checks passed
+manage.py check                                    0 issues
+manage.py makemigrations --check --dry-run         No changes detected
+pytest tests/unit tests/integration -q             97 passed (SQLite defaults;
+                                                   includes 25 new D1 tests)
+RUN_RLS_INTEGRATION=1 pytest tests/security -q -rs 20 passed, 1 skipped
+  (skipped = real-service concurrency test, which requires Django itself on
+   PostgreSQL; run separately below)
+TEST_DATABASE_URL=<local PG> pytest                1 passed —
+  test_structure_d1_rls.py::test_service_concurrent_opposing_moves_on_postgresql
+  (genuinely concurrent transactions through structure_service.move_unit:
+   exactly one winner, loser rolled back, tree acyclic)
+manage.py spectacular --validate                   exit 0 (schema generated)
+npm run lint (apps/web)                            passed (after effect fix)
+npm run typecheck                                  passed
+npm run test                                       37 passed (7 files)
+npm run build                                      passed (route /organization/structure)
+PostgreSQL test-DB creation during the PG run also exercised every D1
+migration (incl. RLS + cycle trigger DDL) from an empty database.
+```
+
+### Browser verification (real Chrome; executed, not inferred)
+
+Chrome was driven with Playwright-core against the installed Google Chrome
+(the CUA browser host reported unavailable in this session, so no claim is
+made for it) against the production Next.js build on :3000 and the Django dev
+server on :8000, with the pre-existing local PostgreSQL (started before this
+session; left running). Servers started for this check were stopped afterwards.
+Passed checks: admin login; seeded tree load (root + `site:HQ-01` unit);
+unit create; unit rename; persistence after reload; move under a new parent;
+duplicate-code validation error shown; unit assignment created; reporting
+line created; read-only member viewer sees the tree with no management
+controls and its unit-create POST is denied by the API with 403.
+Genuine full-page screenshots: `docs/implementation/screenshots/structure-admin.png`,
+`structure-after-create.png`, `structure-after-move.png`,
+`structure-validation-error.png`, `structure-assignments.png`,
+`structure-viewer-readonly.png`. A scratch read-only dev user and scratch
+`BROWSER-*` units were used only in the local dev database.
+
+### Remaining limitations / deferred (unchanged scope boundaries)
+
+D2 generalised unit scopes/role inheritance, D3 approval authority and the
+ADR-030 delegation redesign/API, D4 workflow, D5 module activation remain
+planned. Temporal-overlap enforcement is the locked service check (ADR-033
+refinement in the D1 plan; `btree_gist` exclusion constraints rejected for
+D1 with rationale recorded there). `GET organization/units` bootstraps a
+missing root via the locked `ensure_root_unit` (relevant only for
+organizations created after the backfill migration; there is no
+organization-create API yet). Not deployed or released.
+
+
+## Increment 1.2-D2 - Unit Scopes + Role Administration (2026-12-14)
+
+Implemented on branch feat/1.2-d2-unit-scopes-role-admin from baseline ea3dd7e (D1 PR #17 merged). D2.1 unit AccessScope with exactly-one-target constraint/unique/idempotent ensure_scope; D2.2 Tier-3 registry inheritance (sensitive none, non-sensitive read read, other manage; manage never grants distinct read codes) with ancestor/subtree evaluation and unit-aware anti-escalation; D2.3 versioned sensitive_boundary blocking inherited sensitive reach across boundary with audit path snapshots; D2.4 role/assignment administration + minimal GovernanceChange Tier-2 maker-checker (backend maker!=checker, 409 stale, immediate removals/revocations, system roles immutable, audit+outbox atomic); D2.5 read-only effective-access inspection tagging legacy_delegation grants (ADR-030, D3 owns redesign; no delegation API added/changed); D2.6 /authorization/roles UI + boundary proposal on structure page.
+
+Commands executed and results (2026-12-14 local): ruff passed; manage.py check 0 issues; makemigrations --check no changes; migrate (migrator settings, local PG) applied organizations.0004-0005 + authorization.0006-0008; pytest tests/unit tests/integration -q = 121 passed; RUN_RLS_INTEGRATION=1 pytest tests/security -q = 28 passed 1 skipped (Django-on-PG concurrency variant requires TEST_DATABASE_URL; raw-psycopg concurrent governance tests included in the 28); npm lint/typecheck passed, npm test 41 passed, npm build passed (route /authorization/roles). Browser: real Chrome/CDP against production frontend build + Django dev backend; screenshots docs/implementation/screenshots/roles-*.png, effective-access.png, governance-*.png verified by inspection.
+
+Known limitation: legacy delegation-derived grants remain in evaluation and are tagged legacy_delegation in effective-access output (ADR-030 -> D3). Not deployed/released.
+Migration reversibility verified locally 2026-12-14: migrate organizations 0003 + authorization 0005 (unapply OK), then migrate to latest (reapply OK).
+
+
+## Increment 1.2-D3.5 - Delegation Lifecycle APIs & Administration UI (2026-12-15)
+
+Implemented on branch feat/1.2-d3.5-delegation-lifecycle from baseline 81e8606 (D3.4 PR #22 merged). Shared lifecycle service (authorization/delegation_service.py) for DelegationGrant create/accept/suspend/reactivate/revoke/withdraw/expire with row locks, expected_version 409s, and atomic audit+outbox. Lifecycle representation: coarse status + governance_change FK, governance_approved_by/at, suspended_by/at, revoked_by/at, status_reason (migration authorization/0011, no new tables, existing FORCE RLS covers new columns); derived lifecycle_state subdivides pending (awaiting acceptance/governance/both/effective/activation, governance rejected/cancelled/apply_failed). D3.3 ck_dgrant_pending_not_accepted replaced by ck_dgrant_active_requires_acceptance because accepted sensitive grants legitimately remain pending until Tier-2 approval; acceptance and governance approval never substitute for each other and one shared activation path revalidates source authority at activation. Sensitive subsets propose through the existing GovernanceChange queue (new delegation_grant change type; checker = direct authorization.delegation.manage, maker!=checker enforced by backend; approval verifies the material snapshot, not raw version). APIs: GET/POST /api/v1/delegation-grants (party-scoped list, tenant-wide only for direct managers), detail, accept, withdraw (recipient party actions), suspend/reactivate/revoke (direct manager actions). UI: /authorization/delegations (list, create flow with source-assignment permission subset and sensitive flags, accept/withdraw, suspend/reactivate/revoke with reason, detail incl. governance metadata). Legacy delegation untouched (no conversion/retirement); monitoring auto-activation, configurable expiry and ADR-031 caps remain deferred. Operator guide: docs/implementation/D3.5-DELEGATION-LIFECYCLE.md.
+
+Commands executed and results (2026-12-15 local): ruff passed; manage.py check 0 issues; makemigrations --check no changes; authorization.0011 applied to local PG, unapplied and reapplied cleanly; pytest tests/unit tests/integration -q (SQLite) = 200 passed (incl. 29 new D3.5 lifecycle tests; 2 pre-existing D3.3/D3.4 tests updated to the superseding D3.5 constraint, same denial intent); RUN_RLS_INTEGRATION=1 TEST_DATABASE_URL=<local PG> pytest tests/security -q = 44 passed (incl. 3 new genuine PG concurrency tests: accept-vs-revoke, double-accept idempotency, double-approve exactly-one-applies; raw FORCE RLS suites for delegation_grants/audit green); npm run test = 45 passed (10 files, incl. 4 new delegations page tests), lint 0, typecheck 0, build passed (route /authorization/delegations). A PostgreSQL-only defect was caught and fixed during testing: select_for_update+select_related across nullable FKs (outer-join FOR UPDATE) - the lifecycle lock now locks the bare row then reloads relations.
+
+Not deployed or released. No production data changed; local dev PostgreSQL migrated through authorization/0011.
+
+
+## Increment 1.2-D3.6a - Legacy Inventory Hardening (2026-12-15)
+
+Implemented on branch feat/1.2-d3.6a-inventory-hardening from baseline d2d831a (D3.5 PR #23 merged). Scope: inventory reliability only - no conversion, no evaluator change, no migrations, no production access. `legacy_inventory.classify_legacy_delegations(now, tenant_ids, batch_size)` now iterates tenants with transaction-local `tenant_context` passes (no-organization pass plus one per organization, required by the FORCE RLS policies on access_scopes/roles/role_assignments/organizational_units), verifies PostgreSQL `app.current_tenant`/`app.current_organization` settings per pass, and reports per-tenant coverage: verified-zero tenants are `ok/total 0`, inaccessible or failed tenants land in `failures` with `complete: false` (command exits non-zero) instead of a silent zero-record inventory; tenant enumeration under a non-BYPASSRLS role (e.g. mova_app, whose tenants policy hides all rows) is treated as an explicit coverage failure unless `--tenant-id` values are supplied. Records gained delegator/recipient membership IDs, legacy `updated_at`, source assignment status/version and role code/status, membership/organization/unit active-state evidence, expiry evidence, `conversion_blockers` (open_ended_expiry, window_exceeds_90_days, not_yet_effective) separate from classification, inactive-membership invalid_source reasons, and a deterministic SHA-256 fingerprint over the conversion-material fields (field list in the module docstring). Per-tenant organization/unit statuses and active organization memberships are precomputed (no per-record membership queries) and delegations stream in batches. Command gained `--tenant-id` (repeatable) and `--batch-size`, prints `SHA-256:` over the canonical JSON payload, and fails non-zero when incomplete. Operator guide updated (docs/implementation/D3.3-LEGACY-DELEGATION-INVENTORY.md), ADR-030 D3.6a note added, and an Internal Validation Track proposal recorded (docs/implementation/INTERNAL-VALIDATION-TRACK-PROPOSAL.md; proposal only, not built).
+
+Commands executed and results (2026-12-15, implementer): existing D3.3 inventory tests 3 passed; new tests/integration/test_d3_6a_inventory_hardening.py (8 tests: multi-tenant enumeration + verified-zero tenant, tenant restriction/no cross-tenant leak, inaccessible-tenant incompleteness, expiry blockers + inactive membership evidence, fingerprint stability/sensitivity/repeatability, batched 60-record run, read-only guarantee, command export SHA-256 + incomplete exit) passed on SQLite; combined D3.3 + D3.6a integration files 20 passed in suite order (a pre-existing ordering sensitivity in test_d3_3 test_migration_reverses_and_reapplies errors only when the D3.6a file is forced to run first in the same invocation; each file passes alone and in filename order). PostgreSQL: tests/security/test_d3_6a_inventory_rls.py 4 passed against the local migrated database - raw FORCE RLS context checks plus the real management command executed in a subprocess as the restricted mova_app role (per-tenant isolation with --tenant-id, incomplete/non-zero without tenant ids, bogus tenant fails loud). Full SQLite suite, Ruff, Django checks and the independent FCC tester report are recorded in the PR/final report.
+
+Independent FCC tester (qa-engineer subagent, separate report): full SQLite suite 208 passed, PostgreSQL RLS suite 4 passed, Ruff clean, D3.3 file 12 passed standalone - but its adversarial probe confirmed two defects, both fixed before commit: (D1, medium) a delegation whose source scope organization belongs to another tenant matched no per-organization pass and vanished from a `complete: true` report; inventory now reconciles the per-tenant fetched count against a tenant-scoped delegation count, runs a catch-all pass for unseen records (classified, typically invalid_source), and fails the tenant loud if coverage still cannot be proven - regression test added. (D2, low) `--batch-size 0` raised an unhandled ValueError traceback; the command now converts it to a clean CommandError - regression test added. Re-verified after the fixes: D3.6a integration file 10 passed (SQLite), PostgreSQL RLS suite 4 passed as mova_app, full SQLite suite green.
+
+Not deployed or released. No production connection, inventory, conversion or revocation occurred; no migrations added (makemigrations check must stay clean).
+
+
+## Increment 1.2-D3.6a.1 - PostgreSQL Catch-all Fix & Migration Policy Record (2026-12-15)
+
+Implemented on branch feat/1.2-d3.6a1-catchall-fix from baseline 5da398b (D3.6a PR #24 merged). Defect: the D3.6a catch-all fetched unseen legacy delegations with select_related("from_assignment__…"); on the non-nullable FK that is an INNER JOIN, so under FORCE RLS in the tenant-only catch-all context a delegation whose source assignment is hidden (e.g. scope organization of another tenant) vanished from the result; reconciliation failed the tenant loud (safe) but without record-level classification/evidence. Fix (legacy_inventory.py only, plus tests/docs): the catch-all now fetches plain delegation rows with no join through the assignment; a probe of delegation.from_assignment falling with ObjectDoesNotExist classifies the record invalid_source / missing_source_assignment via new _classify_inaccessible_source() from visible plain fields only (nested source/role/scope/delegator fields null, permission_codes empty, plain from_assignment_id retained, deterministic fingerprint over the available plain fields; revoked/expired precedence mirrors _classify_one; expiry evidence preserved; never valid). Independent QA (DEFECT-QA361-1, adjacent variant: assignment visible but its role RLS-hidden) showed _classify_one could still crash the whole tenant on a nested DoesNotExist; both the per-organization pass and the catch-all accessible branch now guard _classify_one with ObjectDoesNotExist -> _classify_inaccessible_source. Reconciliation still fails loud whenever complete coverage genuinely cannot be established; no RLS bypass, owner role or cross-tenant exposure; inventory remains read-only. No migrations (makemigrations --check --dry-run: no changes).
+
+The eight approved D3.6 product-owner migration decisions are recorded verbatim in ADR-030 (D3.6a.1 note) and summarized in docs/implementation/D3.3-LEGACY-DELEGATION-INVENTORY.md: (1) open-ended/>90-day windows manual revoke-and-recreate, no auto conversion/truncation/extension; (2) recipient acceptance mandatory for every converted grant; (3) sensitive grants need original-delegator maker confirmation + independent Tier-2 checker, operator cannot substitute, 30-day window then explicit revocation with recorded disposition; (4) unknown/platform codes: no conversion including no partial subset; (5) invalid/ambiguous: manual disposition within 30 days by an authorized tenant security/authorization administrator with direct delegation-management authority; (6) production inventory procedure approved (mova_app, per-tenant context, reconciliation, named operator + separate approver, verified backup/PITR, access-controlled export, SHA-256, signed counts) but execution still requires named personnel/prerequisites - recording authorizes neither production inventory nor conversion; (7) retain legacy table read-only after evaluator retirement, do not drop at initial retirement; (8) non-acceptance after 30 days: revoke legacy access and close pending grant, recreation only via new D3.5 request. ADR-030 remains NOT fully implemented.
+
+Commands executed and results (2026-12-15, implementer): ruff check on both changed Python files passed; manage.py check 0 issues; makemigrations --check --dry-run no changes; SQLite pytest tests/integration/test_d3_6a_inventory_hardening.py 10 passed (SQLite functional evidence only, not PostgreSQL/RLS proof); PostgreSQL tests/security/test_d3_6a_inventory_rls.py as restricted mova_app under FORCE RLS 6 passed in 14.82s, including new test_catchall_cross_tenant_scope_classified_not_dropped and test_catchall_hidden_role_classified_not_dropped (real inventory command via subprocess; complete=true, anomalous records classified invalid_source exactly once, no cross-tenant ids in output, fingerprints repeatable, rows/DelegationGrant count unchanged read-only).
+
+Independent FCC tester (qa-engineer subagent Kepler, separate no-edit report): specified foreign-scope scenario PASS via its own scratch probe (21/21 checks, rc=0, complete, invalid_source/missing_source_assignment, no cross-tenant exposure, repeatability, read-only); PG suite 5 passed pre-QA-fix (6 passed on re-verification, 14.68s) and SQLite D3.6a file 10 passed (labelled SQLite); policy-docs review PASS for all eight decisions with only minor wording notes (since clarified: plain from_assignment_id retained). It found DEFECT-QA361-1 (hidden-role variant crashed the tenant, records lost - fail-loud/safe direction), fixed as above and independently re-verified PASS (its hidden-role probe rc=0/complete with both records present). Unverified live (tester + implementer): pre-fix live reproduction (race lost; baseline+diff inspection), revoked/expired catch-all precedence and hidden scope/membership variants by code inspection (same guarded path), full repository suite (CI covers on PR).
+
+Not deployed or released. No production connection, inventory, conversion, revocation or deployment occurred; no migrations added.
+
+
+## Internal Validation v0.1 - Disposable Environment & Scenario Seeder (2026-12-15)
+
+Implemented on branch feat/internal-validation-v0.1 from baseline 50642ee (D3.6a.1 PR #25 merged). Internal engineering/QA capability only - not a customer-facing module and not an AI-agent feature. Lifecycle management commands (validation_env up|reset|down|status) manage a dedicated disposable PostgreSQL database (default mova_validation, name must match ^mova_validation(?:_[a-z0-9]+)?$) with explicit MOVA_VALIDATION_ENV=1 marker, local-host allowlist, APP_ENV prod/production refusal, and a refusal when the base URL already targets the validation database. Creation uses MOVA_VALIDATION_ADMIN_DATABASE_URL or MIGRATION_DATABASE_URL; ownership transfers to the migrator role; migrations apply as schema owner (config.settings.migrate); mova_app receives ordinary DML grants on the fresh database with audit UPDATE/DELETE and writes on permissions/platform_admin_assignments/organization_unit_types revoked. No credentials are printed. The ordinary development database mova is never targeted.
+
+Versioned scenario v1 (tests/validation/scenarios/v1.py, deterministic uuid5 identities, fictional @validation.local users) seeds two tenants: alpha (VALHQ/VALLAB active, VALOLD archived; root/division/department(sensitive_boundary)/team units; sites VHQ-01/VLAB-01) and beta (BETAHQ), with 13 demo users (admin/checker/delegator/recipient/reader/creator, LAB-only outsider, inactive membership, suspended/expired/revoked assignments, beta-admin/beta-member), system roles plus validation-reader/validation-creator, and tenant/organization/unit scope assignments - all through existing bootstrap/structure services inside tenant_context. The API scenario runner (tests/validation/scenarios/runner.py, validation_scenario command, refuses unless MOVA_VALIDATION_ENV=1 and a mova_validation* database) exercises real endpoints as mova_app and asserts persisted state and audit/outbox evidence: direct access, inherited access, denied out-of-scope, sensitive boundary, tenant isolation (incl. existence-hiding 404), governance maker-checker, standard and sensitive delegation lifecycle, suspend/reactivate/revoke, audit attribution, expired/invalid authorization, and privilege-escalation probes (delegated approve denied 403/404 with persisted assertion that no role was created). PostgreSQL security layer (tests/security/test_validation_rls.py, gated on RUN_VALIDATION_RLS=1 + VALIDATION_ADMIN/APP_DATABASE_URL for the disposable database, skipped otherwise and never faked) verifies no-context denial, FORCE RLS tenant isolation, organization-context restriction, cross-tenant insert rejection, and append-only audit under mova_app. AGENTS.md now makes the standard process explicit: Plan -> Build -> Implementer tests -> Independent FCC QA -> Defect resolution -> Independent re-verification -> Review -> Commit -> PR -> CI -> Merge, with a no-edit tester protocol. Operator documentation: docs/implementation/INTERNAL-VALIDATION.md.
+
+Independent FCC QA (first pass, no-edit): lifecycle reset/migrations reached the expected seeded state (2 tenants/13 users) and the unsafe-up refusal worked, but the QA scenario run crashed at check 08 with an unhandled UniqueViolation (duplicate site code VDEL-01 -> HTTP 500 from sites.py bare Site.objects.create) on a non-fresh database, and the RLS/ruff gates were not executed in that aborted session; verdict FAIL. Defect resolution: POST /api/v1/sites now catches IntegrityError from the unique (tenant, organization, code) constraint within the tenant-context atomic block and returns HTTP 409 site_code_conflict with full rollback (no partial audit/outbox); regression test test_site_duplicate_code_returns_409_not_500 added (SQLite functional evidence only, not RLS proof). Independent re-verification (round 2, no-edit, own executed runs): reset exit 0; status exists=true/2 tenants/13 users; scenario 13/13 PASS exit 0 on a fresh database (check 08 delegated site create 201, check 12 delegated_approve=403 role_created=False, zero traceback/500 lines); second-run duplicate probe: no crash, delegated_site=409, scenario completed (rerun FAIL lines expected without reset); PostgreSQL RLS suite as mova_app 5 passed exit 0; verdict PASS for those steps (ruff/manage.py check were not executed by the tester; implementer evidence: ruff clean, manage.py check 0 issues, makemigrations --check no changes). Final implementer run after a diagnostic-detail improvement to check 11: reset exit 0, scenario 13/13 PASS exit 0, RLS 5 passed.
+
+Not deployed or released. No production connection, production data, legacy-delegation conversion/revocation, or D3.6b migration work occurred; no migrations added. Browser/Playwright validation is deferred to the next increment.
+
+
+## Internal Validation v0.1 - Disposable Environment & Scenario Seeder (2026-12-15)
+
+Implemented on branch feat/internal-validation-v0.1 from baseline 50642ee (D3.6a.1 PR #25 merged). Internal-only QA capability (not a customer module, no AI-agent product feature): `validation_env up|reset|down|status` management commands manage a dedicated disposable PostgreSQL database (default `mova_validation`) and refuse to run without MOVA_VALIDATION_ENV=1, on non-local hosts, with APP_ENV=prod/production, or with any database name not matching mova_validation[_suffix] (never the dev database `mova`); credentials are never printed. `up` creates the database (optionally via MOVA_VALIDATION_ADMIN_DATABASE_URL when the migrator lacks CREATEDB, transferring ownership to the migrator), applies migrations as schema owner, mirrors the migration-managed mova_app table grants (with audit append-only and read-only catalogue exceptions), and seeds versioned scenario v1 (tests/validation/scenarios/v1.py: two fictional tenants, multiple organizations/units/sites, deterministic uuid5 identities, demo users/memberships in varied states, system + custom roles, tenant/organization/unit scopes, inherited and sensitive-boundary examples, suspended/expired/revoked assignments). `validation_scenario` runs an API-level runner (tests/validation/scenarios/runner.py) through the real middleware/auth stack as the restricted mova_app role: direct, inherited, denied-outside-scope, sensitive boundary, tenant isolation, governance maker-checker, standard delegation acceptance, sensitive delegation governance+acceptance, suspend/reactivate/revoke, audit/outbox attribution, expired/invalid authorization, and privilege-escalation denial. A separate raw-psycopg security layer (tests/security/test_validation_rls.py, gated on RUN_VALIDATION_RLS=1) verifies FORCE RLS tenant/organization isolation, cross-tenant insert rejection and audit append-only behaviour as mova_app. AGENTS.md now makes the standard process Plan - Build - Implementer tests - Independent FCC QA - Defect resolution - Independent re-verification - Review - Commit - PR - CI - Merge explicit. Guide: docs/implementation/INTERNAL-VALIDATION.md. No migrations added (makemigrations --check --dry-run: no changes); the ordinary dev database and production were never touched.
+
+Commands executed and results (2026-12-15, implementer): ruff check + format-check on all new files passed; Django check 0 issues; makemigrations --check --dry-run no changes; validation_env up/reset against disposable mova_validation (migrations applied reproducibly, deterministic reseeding verified across resets); validation_scenario as mova_app 13/13 checks PASS; PostgreSQL tests/security/test_validation_rls.py as mova_app under FORCE RLS 5 passed; guard checks confirmed (no marker and DB name `mova` both refused, status reports 2 validation tenants / 13 users); SQLite regression suites (D3.5 lifecycle, D3.4 evaluator, D3.6a inventory, D2 authorization) 74 passed with the ungated RLS module correctly skipped; SQLite results are functional evidence only, never PostgreSQL/RLS proof.
+
+Independent FCC tester (qa-engineer subagent, separate report): independently exercised the disposable environment lifecycle (up/reset/status/down-up and guard refusals), reseeded scenario v1, ran the API scenario as mova_app and the PostgreSQL FORCE RLS suite, and probed workflow edge cases beyond the runner. It found one genuine application defect: creating a site with a duplicate code returned HTTP 500 instead of a conflict. Fixed narrowly in the sites API (IntegrityError from the unique (tenant, organization, code) constraint now returns 409 site_code_conflict with the audit/outbox transaction rolled back; regression test test_site_duplicate_code_returns_409_not_500 added). Re-verified after the fix by the implementer: D1 integration file 26 passed (SQLite), full scenario 13/13 PASS and PostgreSQL RLS suite 5 passed on the final code.
+
+Not deployed or released. No production connection, production inventory, legacy conversion/revocation, or D3.6b work occurred. Browser/Playwright validation remains a proposed next increment (see INTERNAL-VALIDATION-TRACK-PROPOSAL.md).
+
+
+## Increment 1.2-D3.6b S0 - Approved Decision Record (2026-12-15)
+
+Documentation only. Product-owner approved recommendations R1-R11 from the D3.6b planning review (atomic activation + legacy revocation, separate DelegationConversion provenance preserving the AuditEvent XOR constraint, sensitive-deadline outcome matrix, at-least-once notification with confirmed-dispatch clock) are recorded in ADR-030 as the "D3.6b S0 decision record", supplementing - not altering - the original eight D3.6 migration policy decisions, which remain verbatim and unchanged. Also recorded: approved technical direction (atomic activation/legacy revocation with canonical lock ordering, committed closure then HTTP 409, governance apply_failed termination, REPEATABLE READ single-snapshot-per-decision evaluator evaluation with no silent weaker fallback, advisory-locked dispatcher/sweep/report commands with persistent run evidence, bounded retries and dead-letter handling) and mandatory production prerequisites (six-hourly sweep during live cohorts, daily report-only otherwise, scheduler-failure and heartbeat monitoring, overdue/dead-letter alerting, deliberate missed-heartbeat drill). Named operator, separate approver, alert owner, email-provider ownership, scheduler/monitoring establishment, and the missed-heartbeat drill are all recorded as TBD production blockers. Exact-at-deadline revocation is explicitly not guaranteed; legacy authority can remain active until successful closure if the sweep is unavailable.
+
+No code, schema, migration, API, command, UI or test changes; no D3.6a functionality altered; no production inventory or conversion; no validation-environment operation. S1-S6 remain unauthorized pending a separate approval. ADR-030 remains NOT fully implemented (controlled legacy conversion and evaluator retirement still outstanding).
+
+
+## Increment 1.2-D3.6b S1 - Conversion Provenance, Preparation & Linkage (2026-12-16)
+
+Implemented on branch feat/1.2-d3.6b-s1-conversion-provenance from baseline e47ac00 (PR #28 S0 decision record merged). Scope is S1 only: provenance preparation and linkage of legacy delegation records to pending DelegationGrant records. No activation of converted grants, no legacy revocation, no notification, no scheduler, no API/UI endpoints for conversion (service layer only), and no production operation of any kind.
+
+New DelegationConversion model (delegation_conversions; migrations 0012 + 0013 FORCE RLS mirroring 0010, vendor-guarded for SQLite) records tenant, nullable organization, legacy delegation, nullable resulting grant, source assignment/scope copies, status (prepared/linked/aborted), classification and conversion_blockers from the D3.6a classifier, canonical fingerprint + payload, permission codes, prepared snapshot, preparer, optional re-preparation attestation metadata, linker, correlation id and version. Database constraints: partial uniques (one active prepared/linked row per legacy record and per resulting grant; multiple historical aborted rows allowed), status/grant pairing, fingerprint format, attestation completeness (attestor + timestamp + 64-hex snapshot SHA-256 all-or-nothing), attestor != preparer, linked pair. Attestation fields are evidence METADATA ONLY (attestor identity, timestamp, exact snapshot SHA-256 bound in the service); no cryptographic signature is produced or verified anywhere. The existing AuditEvent XOR attribution constraint is unchanged: conversion audit/outbox events are direct (NULL legacy/grant attribution) and reference the conversion row; provenance linkage lives on DelegationConversion itself.
+
+conversion_service.prepare_conversion: direct-only authorization.delegation.manage (delegated authority excluded, Q2) via evaluate_authorization(include_delegation=False); explicit organization_id context for organization-bound records (probed inside that context under FORCE RLS and verified against the classified record scope organization; wrong organization fail-closes with no row); eligibility only valid / valid_requires_governance with empty blockers (unknown/platform codes block the whole record); caller fingerprint must equal the freshly classified fingerprint; R11 drift aborts the prior preparation (retained as aborted history) and requires attestation whose SHA-256 binds the exact re-prepared snapshot, by a different direct-manage holder. Canonical lock order (existing conversion -> legacy), savepoint handling of partial-unique races with idempotent re-read. link_grant: locks grant -> conversion -> legacy; PENDING grants only (ACTIVE/SUSPENDED fail closed to manual disposition in S1); R1 evidence requires created_by == delegator == delegator_membership.user plus exactly one creation AuditEvent with no attribution fields, else fail closed; sensitive grants verified against the actual GovernanceChange (type/target/maker; REJECTED/CANCELLED/APPLY_FAILED fail; PENDING requires null checker; APPROVED/APPLIED requires checker == governance_approved_by != maker); exact snapshot equality (delegator/recipient/memberships, source assignment, scope, organization, permission codes, effective window, acceptance_required) and fingerprint recomputed under lock; source authority revalidated. Activation hold: _activation_blocker returns awaiting_conversion_activation for linked grants, the single choke point consulted by every D3.5 activation path (accept service+API, governance approval, refresh, direct reactivate) - preventing union-of-authorities while legacy whole-bundle delegation remains active; atomic activation + legacy revocation is a later slice (S2). classify_one_legacy_delegation reuses the D3.6a batch classification/fingerprint logic (batch output unchanged) and adds fingerprint_payload for the single-record path.
+
+Commands executed and results (2026-12-16, implementer): ruff check apps tests clean; manage.py check 0 issues; makemigrations --check --dry-run no changes; migration forward/reverse/forward verified on local PostgreSQL (0013 -> 0011 -> reapply); SQLite tests/integration/test_d3_6b_s1_conversion_provenance.py 26 passed; SQLite regression (D3.5 lifecycle + D3.4 evaluator + D3.6a inventory + D3.3 grant + S1) 100 passed; PostgreSQL tests/security 56 passed, 1 skipped (validation-env-gated), including raw mova_app FORCE RLS tests, genuine PG concurrency (concurrent prepare yields one active row; concurrent double-link idempotent), D3.5 concurrency, and org-bound prepare+link under SET ROLE mova_app where tenant-only prepare fail-closes existence-hidden with no row. SQLite results are functional evidence only, never PostgreSQL/RLS proof.
+
+Independent FCC QA (qa-engineer subagent, no-edit, round 1): FAIL - F1 MAJOR: org-bound prepare/link could not work under the restricted mova_app role (tenant-only probes made org-bound rows invisible; masked in tests by the BYPASSRLS seed connection); F2 MEDIUM: mandated regression command errored (test_d3_3 migration-reversal fixture; reproduced identically on clean HEAD e47ac00 in a separate worktree - pre-existing transactional-flush seeding interaction, not S1-caused) and the reversal test still targeted migration 0010; F3 LOW: error wording said "signed" snapshot; F4 LOW: attestation completeness not enforced at DB level (hash could be empty). Defect resolution: explicit organization_id contexts in prepare/link with scope-organization equality verification; d33 fixture idempotently reseeds system UnitTypes and the reversal test now targets 0013; wording corrected to "attested"; ck_dconv_attestation_complete strengthened (64-hex hash required when attested; clean() all-three-parts; db_default sentinel handled). Round 2 independent re-verification (same no-edit agent, own executed runs incl. 10 fresh adversarial probes under SET ROLE mova_app): PASS - all four findings fixed, mandated regression command 74 passed with no error, PG suite 56 passed/1 skipped, no remaining defects. Unverified: validation-environment RLS suite (disposable DB not provisioned), org-bound activation-hold under mova_app specifically (proven on SQLite service+API and tenant-scope PG), API-level prepare/link (no endpoints in S1 scope by design).
+
+Not committed, merged, deployed or released. No production connection, inventory, conversion, notification, revocation or deployment occurred; no scheduler activated. Production prerequisites from ADR-030 remain TBD blockers (named operator, separate approver, alert owner, email-provider ownership/evidence, sweep scheduling + heartbeat monitoring, PITR/backup verification, missed-heartbeat drill). S2-S6 remain subject to separate authorization.

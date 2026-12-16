@@ -334,17 +334,23 @@ flowchart TB
   escalates by amount band; it never auto-approves and never silently
   converts currency.
 - **Delegation is redesigned before any delegation API exists (ADR-030).**
-  The current evaluation grants the delegate the *entire source role bundle*
-  (verified in `authorization/services.py`; dormant - no delegation route in
-  `api/urls.py`). That semantics is **prohibited**: delegation MUST be
+  The legacy evaluation grants the delegate the *entire source role bundle*
+  (verified in `authorization/services.py`; dormant - no legacy delegation
+  route in `api/urls.py`). That semantics is **prohibited**: delegation MUST be
   subset-only (permissions and scope narrowed, never widened), capped by the
   delegator's own authority, acceptance-aware, time-bounded, non-redelegable
-  in v1, and void if its source lapses. **No delegation API may be introduced
-  until ADR-030 is implemented and tested.** No unsafe interim implementation.
+  in v1, and void if its source lapses. The redesigned `DelegationGrant`
+  APIs (D3.5) were introduced only after the D3.1-D3.4 evaluator, governance
+  and audit hardening; the legacy path remains preserved pending controlled
+  conversion and retirement. No unsafe interim implementation.
 - Acting appointments are `UnitAssignment`s (acting/deputy manager) plus,
   separately and explicitly, any capped authority delegation - nothing is
   inherited from an absent manager's title or bundle. Audit records both the
-  actor and the principal (acting-as/delegation context, proposal gap G7).
+  actor and the principal (acting-as/delegation context, proposal gap G7;
+  legacy-path attribution implemented in D3.2, DelegationGrant evaluator
+  integration and grant attribution in D3.4; DelegationGrant lifecycle APIs
+  and administration UI in D3.5; legacy conversion and retirement
+  outstanding - see ADR-030 implementation notes).
 
 ## 8. People, Projects, Timesheets, Payroll and Finance boundaries (ADR-036)
 
@@ -462,9 +468,11 @@ Nothing below the line is implemented merely because it is specified here.
 | Deny-by-default authorization: code-seeded permission catalogue, Role/RolePermission/RoleAssignment/AccessScope (tenant/org/self), anti-escalation grant rule, reason-coded decisions | **Implemented & verified** (Increment 1.1) |
 | Organisation profile management (`GET/PATCH /api/v1/organization/profile`, audit+outbox) | **Implemented & verified** (Increment 1.2 Slice C, PR #13) |
 | Minimal `Site` probe (name/code/status, create/list) | **Implemented (probe only)** - no address, no `home_unit`; not a site-management feature |
-| `Delegation` evaluation (whole-bundle semantics) | **Partial & defective** - dormant (no API route); superseded by ADR-030 before any API |
+| `Delegation` evaluation (whole-bundle semantics) | **Partial & defective** - dormant (no API route); preserved pending ADR-030 conversion/retirement; superseded for new grants by `DelegationGrant` (D3.3-D3.5) |
 | Legacy membership `role` strings; inert `include_descendants` | **Partial/legacy** - frozen display data; must not be read for new authorization |
-| Organisational units, placements, relationships, UnitAssignment, ReportingLine, unit scopes, ApprovalAuthority, constrained delegation, workflow (definitions or execution) | **Not implemented** - ADR-028 to ADR-034 accepted; Increment 1.2-D1 is next |
+| Organisational units, placements, relationships, UnitAssignment, ReportingLine | **Implemented & verified** (Increment 1.2-D1, PR #17) |
+| Unit scopes, per-permission inheritance, sensitive boundaries, role administration, Tier-2 governance, effective-access inspection | **Implemented & verified locally** (Increment 1.2-D2, 2026-12-14; merge pending at time of writing) |
+| ApprovalAuthority, constrained delegation, workflow (definitions or execution) | **Partial** - `DelegationGrant` lifecycle (subset, acceptance, Tier-2 for sensitive, expiry) implemented in D3.5; monetary caps/ApprovalAuthority (ADR-031), workflow execution and legacy conversion/retirement outstanding. Legacy delegation evaluation (ADR-030) remains, tagged in D2 effective-access output |
 | Module catalogue/entitlement/activation machinery | **Not implemented** - ADR-035 accepted; target design only |
 | Timesheets, Payroll, Projects & Grants, Procurement, Inventory, Finance/GL, Assets, Fleet, Travel, Governance modules | **Not implemented** - planned domains (Sections 5, 8) |
 | Offline sync, durable workers, SSO, object storage, production deployment | **Not implemented** - foundations/boundaries only (ADR-004/014/019/020/026/027 open) |
@@ -472,8 +480,9 @@ Nothing below the line is implemented merely because it is specified here.
 ## 13. Implementation sequencing (summary)
 
 Full sequencing, dependencies and gates: `docs/implementation/ROADMAP.md`.
-Next implementation remains **Increment 1.2-D1 - Organisational Structure
-Foundation**. Order: Platform Core completion (structure -> scopes/roles ->
+Next implementation is **Increment 1.2-D3 - Approval authority + safe
+delegation** (D1 merged PR #17; D2 implemented locally 2026-12-14, merge
+pending). Order: Platform Core completion (structure -> scopes/roles ->
 authority/delegation -> workflow definitions/configuration governance) ->
 executable workflows proven through a first real domain
 (requests/procurement, with Finance foundations, **not** depending on
