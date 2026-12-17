@@ -45,6 +45,7 @@ const LIFECYCLE_LABELS: Record<string, string> = {
   suspended: "Suspended",
   revoked: "Revoked",
   expired: "Expired",
+  withdrawn: "Withdrawn",
   pending: "Pending",
 };
 
@@ -350,6 +351,7 @@ function DelegationsContent() {
               <option value="suspended">Suspended</option>
               <option value="revoked">Revoked</option>
               <option value="expired">Expired</option>
+              <option value="withdrawn">Withdrawn</option>
             </select>
           </div>
         </div>

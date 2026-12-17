@@ -1,4 +1,5 @@
-﻿# MOVA Implementation Roadmap
+# MOVA Implementation Roadmap
+
 
 Derived from Architecture v2.1 (superseding the v2.0 Section 27 sequencing where revised). Only the current increment is approved for implementation. Historical phase records are preserved; nothing is marked complete without implementation evidence in `IMPLEMENTATION_LOG.md`.
 
@@ -7,7 +8,7 @@ Derived from Architecture v2.1 (superseding the v2.0 Section 27 sequencing where
 | Phase | Scope | Exit condition | Status |
 |---|---|---|---|
 | 0 - Engineering foundation | Repo, CI, environment, standards, Next/Django skeleton, PostgreSQL, tenant context, migrations, observability, ADRs, security baseline | Fresh environment reproducible; CI and tenant-isolation foundation proven | **VERIFIED LOCALLY AND IN REMOTE CI** (Foundation 0.1; CI green since 2026-12-05) |
-| 1 - Platform core | Tenant/org hierarchy & structure, identity, permissions/scopes, approval authority & safe delegation, workflow definitions/versioning/simulation, configuration governance, org CMS, audit, documents, notifications, module entitlements/activation | Customer configures organization, structure, roles, authority, policies, forms and approvals without code changes | **IN PROGRESS** - Increment 1.1 verified; Increment 1.2 Slice A merged (PR #1); Slice B merged (PR #11, `8426f1c`); Slice C merged (PR #13, `0708b1b`); Architecture v2.1 + ADR-028..036 accepted (`e694592`); Increment 1.2-D1 merged (PR #17, ea3dd7e); Increment 1.2-D2 implemented and verified locally 2026-12-14 (merge pending required CI at time of writing). **Next: Increment 1.2-D3 (below). Not yet implemented/planned increments are not complete.** |
+| 1 - Platform core | Tenant/org hierarchy & structure, identity, permissions/scopes, approval authority & safe delegation, workflow definitions/versioning/simulation, configuration governance, org CMS, audit, documents, notifications, module entitlements/activation | Customer configures organization, structure, roles, authority, policies, forms and approvals without code changes | **IN PROGRESS** - D1/D2 merged; D3.6b S0 and S1 merged (S1 PR #29); S2 implemented locally; scoped independent FCC code review approved PR preparation 2026-12-17. R2/R4/R8/R9 deferred/not verified; S3-S6 and later platform increments remain incomplete. |
 | 2 - First workflow-consuming operational domains | Executable workflow engine (instances/snapshots/timers via durable worker, ADR-020) proven through a real domain; requests and procurement (requisition -> approval -> financial review/clearance -> authority -> sourcing/PO -> receipt/service acceptance -> invoice match -> payment -> reconciliation) with **Finance foundations** (chart/budget control/commitments/cash records, posting services) sufficient for those flows | End-to-end request/procure-to-pay lifecycle with approval != payment, SoD and authority enforced | Planned - does **not** depend on unfinished Payroll or Timesheets |
 | 3 - Operational & financial domains | Procurement completion, Inventory/stores, Finance completion (double-entry GL, AP/AR, advances/liquidation, claims, reconciliation, close), Projects & Grants, People & Workforce, Leave & Absence, Timesheets & Effort Allocation, Travel, Fleet, Assets, Logistics | Connected operational/financial lifecycles; project/grant and donor reporting work; timesheets feed costing where configured | Planned (sequenced by dependency, below) |
 | 4 - Payroll & governance completion | Payroll Management (after People, Timesheets inputs and Finance foundations mature), Governance/Compliance completion, advanced reporting/integrations | Payroll lifecycle (calculated != approved != posted != paid) with Finance-owned postings; jurisdiction packs validated per country | Planned - Payroll is a **future** domain, not a Phase 3 blocker |
@@ -18,9 +19,9 @@ Derived from Architecture v2.1 (superseding the v2.0 Section 27 sequencing where
 
 | Increment | Scope | Depends on | Status |
 |---|---|---|---|
-| 1.2-D1 - **Organisational Structure Foundation (IMPLEMENTED, locally verified; merge pending)** | Unit types + units; effective-dated placements & hierarchy integrity (cycles, concurrent opposing moves); typed non-structural relationships; `Site.home_unit` + safe backfill; `UnitAssignment` + `ReportingLine`; API authorization + tenant/org isolation; tests, migrations, minimal usable tree/assignment UI | ADR-028, ADR-033 | **Implemented and verified locally 2026-12-14** (97 backend tests, 20 PostgreSQL RLS tests + PG service concurrency test, 37 frontend tests, real-Chrome browser verification with screenshots). Breakdown: [`D1-ORGANISATIONAL-STRUCTURE-FOUNDATION-PLAN.md`](D1-ORGANISATIONAL-STRUCTURE-FOUNDATION-PLAN.md). No delegation API, unit scopes, authority, workflow or module activation included. |
-| 1.2-D2 - Unit scopes + role administration **(IMPLEMENTED, locally verified; merge pending)** | Generalised AccessScope (unit kind), per-permission inheritance, sensitive_boundary, role editor + effective-access/impact preview, Tier-2 maker-checker governance | D1; ADR-029, ADR-034 | **Implemented and verified locally 2026-12-14** (121 backend unit/integration tests, 28 PostgreSQL RLS tests + 1 skipped, 41 frontend tests, production build, real-Chrome browser verification with screenshots). Record: [D2-UNIT-SCOPES-ROLE-ADMINISTRATION-PLAN.md](D2-UNIT-SCOPES-ROLE-ADMINISTRATION-PLAN.md). Legacy delegation evaluation remains (ADR-030, D3); no delegation API added. |
-| 1.2-D3 - Approval authority + safe delegation | `ApprovalAuthority` + resolver; **ADR-030 delegation redesign before any delegation API**; audit acting-as fields; SoD v1 | D2; ADR-030, ADR-031 | Planned |
+| 1.2-D1 - Organisational Structure Foundation (MERGED) | Unit types + units; effective-dated placements & hierarchy integrity (cycles, concurrent opposing moves); typed non-structural relationships; Site.home_unit + safe backfill; UnitAssignment + ReportingLine; API authorization + tenant/org isolation; tests, migrations, minimal usable tree/assignment UI | ADR-028, ADR-033 | Merged PR #17; implemented and verified locally/CI. |
+| 1.2-D2 - Unit scopes + role administration (MERGED) | Generalised AccessScope (unit kind), per-permission inheritance, sensitive_boundary, role editor + effective-access/impact preview, Tier-2 maker-checker governance | D1; ADR-029, ADR-034 | Merged PR #18; implemented and verified locally/CI. |
+| 1.2-D3 - Approval authority + safe delegation | ApprovalAuthority + resolver; **ADR-030 delegation redesign before any delegation API**; audit acting-as fields; SoD v1 | D2; ADR-030, ADR-031 | D3.6a and D3.6b S0/S1 merged; D3.6b S2 implemented locally; scoped FCC review approved PR preparation 2026-12-17. R2/R4/R8/R9 deferred/not verified. Later D3.6b slices remain planned/not started. |
 | 1.2-D4 - Workflow definitions | Workflow module: definitions, immutable versions, typed stage schema, simulation/validation, Tier-2 publication. No execution engine yet | D3; ADR-032, ADR-034, ADR-020 (worker - execution only) | Planned |
 | 1.2-D5 - Module catalogue controls (v2.1 addition) | Platform availability / tenant entitlement / organisation activation machinery + dependency checks (ADR-035) sequenced with the first activatable business module; Core built first | D4 or first consuming module | Planned |
 
@@ -44,3 +45,24 @@ Derived from Architecture v2.1 (superseding the v2.0 Section 27 sequencing where
 | M0.5 | Tenant and organization foundations |
 | M0.6 | RLS and tenant-isolation tests |
 | M0.7 | CI, quality checks and operational documentation |
+
+
+## D3.6b S2 status (2026-12-17)
+
+S2 implements conversion activation and closure only. Implementer verification:
+249 backend tests passed, 27 skipped; separate disposable-PostgreSQL security
+run: 14 passed; frontend: 45 passed; lint, typecheck, build, Ruff, Django
+check, migration-drift and diff checks passed. FCC independently reviewed the
+S2 code and evidence and approved scoped PR preparation; FCC did not itself
+execute the PostgreSQL or frontend suites.
+
+S2 review status: APPROVED FOR SCOPED PR PREPARATION, not full ADR-030
+completion or production readiness. R1, R3, R5, R6, R7, R10 (no-extension
+rule only) and R11 pass for the implemented scope. R2, R4, R8 and R9 are
+DEFERRED / NOT VERIFIED: blocked-activation deadline closure, 30-day
+disposition tracking, confirmed-dispatch clock start, and UTC 720-hour
+half-open deadline behavior are not implemented in S2.
+
+No commit, push, PR, merge, deployment, production conversion, notification
+dispatch, deadline sweep or scheduler activation has occurred. S3-S6 and
+production prerequisites remain outstanding.

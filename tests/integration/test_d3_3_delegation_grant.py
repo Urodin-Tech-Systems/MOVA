@@ -262,14 +262,20 @@ def test_migration_reverses_and_reapplies(d33):
     from django.db.migrations.executor import MigrationExecutor
 
     executor = MigrationExecutor(connection)
-    executor.migrate([("authorization", "0008_alter_governancechange_version_and_more")])
-    tables = connection.introspection.table_names()
-    assert "delegation_grants" not in tables
-    executor.loader.build_graph()
-    executor.migrate([("authorization", "0013_delegationconversion_rls")])
-    assert "delegation_grants" in connection.introspection.table_names()
-    assert "delegation_grant_permissions" in connection.introspection.table_names()
-    assert "delegation_conversions" in connection.introspection.table_names()
+    try:
+        executor.migrate([("authorization", "0008_alter_governancechange_version_and_more")])
+        tables = connection.introspection.table_names()
+        assert "delegation_grants" not in tables
+        executor = MigrationExecutor(connection)
+        executor.migrate([("authorization", "0013_delegationconversion_rls")])
+        assert "delegation_grants" in connection.introspection.table_names()
+        assert "delegation_grant_permissions" in connection.introspection.table_names()
+        assert "delegation_conversions" in connection.introspection.table_names()
+    finally:
+        # Restore the complete migration graph for tests that follow. S2
+        # adds authorization.0014/0015 after the historical S1 target.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 # --- Legacy inventory -----------------------------------------------------

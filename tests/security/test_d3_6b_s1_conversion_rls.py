@@ -585,3 +585,572 @@ def test_org_bound_prepare_link_as_mova_app(s1pgorg):
     assert str(conv.organization_id) == str(org.id)
     grant = DelegationGrant.objects.get(id=grant_id)
     assert grant.status == DelegationGrant.Status.PENDING
+
+
+# --- S2 conversion activation concurrency and immutable completion ----------
+
+
+def _s2_linked_pg(s1pg):
+    from platform_core.authorization.conversion_service import (
+        link_grant,
+        prepare_conversion,
+    )
+    from platform_core.authorization.delegation_service import create_grant
+    from platform_core.authorization.legacy_inventory import classify_one_legacy_delegation
+
+    fingerprint = classify_one_legacy_delegation(
+        tenant_id=s1pg["tenant"].id,
+        legacy_id=s1pg["legacy"].id,
+    )["fingerprint"]
+    prepared = prepare_conversion(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        legacy_delegation_id=s1pg["legacy"].id,
+        expected_fingerprint=fingerprint,
+    )
+    serialized, _ = create_grant(
+        actor=s1pg["delegator"],
+        delegator_membership=s1pg["delegator_tm"],
+        tenant=s1pg["tenant"],
+        recipient_membership_id=s1pg["recipient_tm"].id,
+        source_assignment_id=s1pg["std_assignment"].id,
+        scope_type="tenant",
+        permission_codes=["tenant.read"],
+        reason="S2 PostgreSQL conversion",
+        effective_from=s1pg["legacy"].effective_from,
+        expires_at=s1pg["legacy"].effective_to,
+    )
+    linked = link_grant(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        conversion_id=prepared["id"],
+        grant_id=serialized["id"],
+    )
+    return linked, serialized["id"]
+
+
+def _s2_owner_user_pg(s1pg, email):
+    from platform_core.authorization.bootstrap import ensure_assignment, ensure_system_roles
+    from platform_core.identity.models import TenantMembership, User
+
+    user = User.objects.create_user(email=email, password="test-pass")
+    membership = TenantMembership.objects.create(
+        tenant=s1pg["tenant"], user=user, role="member"
+    )
+    owner_role = ensure_system_roles(s1pg["tenant"])["owner"]
+    ensure_assignment(
+        s1pg["tenant"], membership, owner_role, scope_type="tenant"
+    )
+    return user
+
+
+def _s2_linked_sensitive_pg(s1pg):
+    from platform_core.authorization.conversion_service import link_grant, prepare_conversion
+    from platform_core.authorization.delegation_service import create_grant
+    from platform_core.authorization.legacy_inventory import classify_one_legacy_delegation
+    from platform_core.authorization.models import Permission, RolePermission
+
+    RolePermission.objects.filter(
+        role=s1pg["std_assignment"].role,
+        permission__code="tenant.read",
+    ).delete()
+    RolePermission.objects.get_or_create(
+        tenant=s1pg["tenant"],
+        role=s1pg["std_assignment"].role,
+        permission=Permission.objects.get(code="authorization.role.manage"),
+    )
+    fingerprint = classify_one_legacy_delegation(
+        tenant_id=s1pg["tenant"].id, legacy_id=s1pg["legacy"].id
+    )["fingerprint"]
+    prepared = prepare_conversion(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        legacy_delegation_id=s1pg["legacy"].id,
+        expected_fingerprint=fingerprint,
+    )
+    grant_data, change = create_grant(
+        actor=s1pg["delegator"],
+        delegator_membership=s1pg["delegator_tm"],
+        tenant=s1pg["tenant"],
+        recipient_membership_id=s1pg["recipient_tm"].id,
+        source_assignment_id=s1pg["std_assignment"].id,
+        scope_type="tenant",
+        permission_codes=["authorization.role.manage"],
+        reason="sensitive PG conversion",
+        effective_from=s1pg["legacy"].effective_from,
+        expires_at=s1pg["legacy"].effective_to,
+    )
+    linked = link_grant(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        conversion_id=prepared["id"],
+        grant_id=grant_data["id"],
+    )
+    return linked, grant_data["id"], change
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_accept_vs_admin_revoke_preserves_single_authority(s1pg):
+    from django.db import close_old_connections, connections
+
+    from platform_core.authorization.delegation_service import (
+        accept_grant,
+        revoke_grant,
+    )
+    from platform_core.authorization.models import Delegation, DelegationConversion, DelegationGrant
+
+    _linked, grant_id = _s2_linked_pg(s1pg)
+    results: list[str] = []
+    errors: list[str] = []
+
+    def accept_worker():
+        try:
+            accept_grant(
+                tenant=s1pg["tenant"], actor=s1pg["recipient"], grant_id=grant_id
+            )
+            results.append("accept")
+        except Exception as exc:  # noqa: BLE001 - race outcome is asserted below
+            errors.append(f"accept:{type(exc).__name__}:{exc}")
+        finally:
+            connections.close_all()
+
+    def revoke_worker():
+        try:
+            revoke_grant(
+                tenant=s1pg["tenant"], actor=s1pg["operator"],
+                grant_id=grant_id, reason="concurrent S2 revoke",
+            )
+            results.append("revoke")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"revoke:{type(exc).__name__}:{exc}")
+        finally:
+            connections.close_all()
+
+    threads = [threading.Thread(target=accept_worker), threading.Thread(target=revoke_worker)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    close_old_connections()
+
+    grant = DelegationGrant.objects.get(id=grant_id)
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert grant.status == DelegationGrant.Status.REVOKED
+    assert conv.status in (
+        DelegationConversion.Status.COMPLETED,
+        DelegationConversion.Status.CLOSED,
+    )
+    assert legacy.status == Delegation.Status.REVOKED
+    assert not (
+        grant.status == DelegationGrant.Status.ACTIVE
+        and legacy.status == Delegation.Status.ACTIVE
+    )
+    assert "revoke" in results
+    # If revoke wins the grant lock, the later recipient acceptance is
+    # correctly rejected as an invalid-state transition; all other errors
+    # remain failures.
+    assert len(errors) <= 1, errors
+    if errors:
+        assert errors[0].startswith("accept:DelegationLifecycleError")
+        assert "revoked" in errors[0]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_completed_conversion_trigger_rejects_mutation(s1pg):
+    from django.db import DatabaseError, connection, transaction
+
+    from platform_core.authorization.delegation_service import accept_grant
+    from platform_core.authorization.models import DelegationConversion
+
+    linked, grant_id = _s2_linked_pg(s1pg)
+    accept_grant(
+        tenant=s1pg["tenant"], actor=s1pg["recipient"], grant_id=grant_id
+    )
+    conv = DelegationConversion.objects.get(id=linked["id"])
+    assert conv.status == DelegationConversion.Status.COMPLETED
+    with pytest.raises(DatabaseError):
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE delegation_conversions SET status = 'linked' WHERE id = %s",
+                    [conv.id],
+                )
+    conv.refresh_from_db()
+    assert conv.status == DelegationConversion.Status.COMPLETED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_atomic_conversion_activation_runs_as_mova_app_under_force_rls(s1pg):
+    from django.db import connection
+
+    from platform_core.authorization.delegation_service import accept_grant
+    from platform_core.authorization.models import Delegation, DelegationConversion, DelegationGrant
+    from platform_core.tenants.context import tenant_context, user_context
+
+    _linked, grant_id = _s2_linked_pg(s1pg)
+    with tenant_context(s1pg["tenant"].id):
+        with user_context(s1pg["recipient"].id):
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL ROLE mova_app")
+            result = accept_grant(
+                tenant=s1pg["tenant"],
+                actor=s1pg["recipient"],
+                grant_id=grant_id,
+            )
+            assert result["status"] == DelegationGrant.Status.ACTIVE
+
+    grant = DelegationGrant.objects.get(id=grant_id)
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    assert conversion.status == DelegationConversion.Status.COMPLETED
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_completion_is_deduplicated_and_actor_set_null_preserves_audit(s1pg):
+    from django.db import transaction
+    from django.utils import timezone
+
+    from platform_core.audit.models import AuditEvent
+    from platform_core.authorization.bootstrap import ensure_assignment, ensure_system_roles
+    from platform_core.authorization.conversion_service import (
+        activate_conversion,
+    )
+    from platform_core.authorization.delegation_service import accept_grant
+    from platform_core.authorization.governance import apply_change
+    from platform_core.authorization.models import (
+        Delegation,
+        DelegationConversion,
+        DelegationGrant,
+        GovernanceChange,
+    )
+    from platform_core.events.models import OutboxEvent
+    from platform_core.identity.models import TenantMembership, User
+
+    _linked, grant_id, change = _s2_linked_sensitive_pg(s1pg)
+    accept_grant(
+        tenant=s1pg["tenant"], actor=s1pg["recipient"], grant_id=grant_id
+    )
+
+    checker = User.objects.create_user(
+        email="s2pg-checker@mova.local", password="test-pass"
+    )
+    checker_tm = TenantMembership.objects.create(
+        tenant=s1pg["tenant"], user=checker, role="member"
+    )
+    owner_role = ensure_system_roles(s1pg["tenant"])["owner"]
+    ensure_assignment(
+        s1pg["tenant"], checker_tm, owner_role, scope_type="tenant"
+    )
+
+    with transaction.atomic():
+        locked_change = GovernanceChange.objects.select_for_update().get(
+            id=change.id
+        )
+        locked_change.status = GovernanceChange.Status.APPROVED
+        locked_change.checker = checker
+        locked_change.decided_at = timezone.now()
+        locked_change.version += 1
+        locked_change.save(
+            update_fields=["status", "checker", "decided_at", "version", "updated_at"]
+        )
+        apply_change(locked_change, checker)
+
+    grant = DelegationGrant.objects.get(id=grant_id)
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    assert conversion.status == DelegationConversion.Status.COMPLETED
+    assert conversion.completed_by_id == checker.id
+    assert conversion.completed_at is not None
+    assert conversion.legacy_revoked_by_id == checker.id
+    assert conversion.legacy_revoked_at == conversion.completed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+    completion_audits = AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.complete",
+        target_id=str(conversion.id),
+    ).count()
+    completion_outbox = OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.completed",
+        aggregate_type="delegation_conversion",
+        aggregate_id=str(conversion.id),
+    ).count()
+    assert completion_audits == 1
+    assert completion_outbox == 1
+    completion_outbox_event = OutboxEvent.objects.get(
+        event_type="authorization.delegation_conversion.completed",
+        aggregate_type="delegation_conversion",
+        aggregate_id=str(conversion.id),
+    )
+    assert completion_outbox_event.payload["legacy_revoked_by_id"] == str(checker.id)
+    assert completion_outbox_event.payload["legacy_revoked_at"] == conversion.legacy_revoked_at.isoformat()
+
+    # An idempotent operator retry must not emit a second completion event.
+    activate_conversion(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        conversion_id=conversion.id,
+    )
+    assert AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.complete",
+        target_id=str(conversion.id),
+    ).count() == completion_audits
+    assert OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.completed",
+        aggregate_type="delegation_conversion",
+        aggregate_id=str(conversion.id),
+    ).count() == completion_outbox
+
+    completed_at = conversion.completed_at
+    legacy_revoked_at = conversion.legacy_revoked_at
+    change.refresh_from_db()
+    decided_at = change.decided_at
+    checker_id = str(checker.id)
+    completion_event = AuditEvent.objects.get(
+        action="authorization.delegation_conversion.complete",
+        target_id=str(conversion.id),
+    )
+    assert completion_event.after["completed_by_id"] == checker_id
+    assert completion_event.after["legacy_revoked_by_id"] == checker_id
+    assert completion_event.after["legacy_revoked_at"] == legacy_revoked_at.isoformat()
+
+    # User deletion must SET_NULL actor FKs without mutating completion
+    # timestamps or the immutable actor ID captured in the audit snapshot.
+    checker.delete()
+    conversion.refresh_from_db()
+    completion_event.refresh_from_db()
+    grant.refresh_from_db()
+    assert conversion.completed_by_id is None
+    assert conversion.completed_at == completed_at
+    assert conversion.legacy_revoked_by_id is None
+    assert conversion.legacy_revoked_at == legacy_revoked_at
+    assert grant.governance_approved_by_id is None
+    change.refresh_from_db()
+    assert change.checker_id is None
+    assert change.decided_at == decided_at
+    assert completion_event.actor_id is None
+    assert completion_event.after["completed_by_id"] == checker_id
+    assert completion_event.after["legacy_revoked_by_id"] == checker_id
+    grant.full_clean()
+    conversion.full_clean()
+    change.full_clean()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_linked_expiry_reads_are_pure_and_operator_closes_both(s1pg):
+    from django.db import connection
+    from django.utils import timezone
+
+    from platform_core.authorization.conversion_service import activate_conversion
+    from platform_core.authorization.delegation_service import (
+        fetch_grant_for_user,
+        refresh_grant,
+    )
+    from platform_core.authorization.models import Delegation, DelegationConversion, DelegationGrant
+    from platform_core.tenants.context import tenant_context, user_context
+
+    _linked, grant_id = _s2_linked_pg(s1pg)
+    grant = DelegationGrant.objects.get(id=grant_id)
+    grant.expires_at = timezone.now() - timedelta(seconds=1)
+    grant.save(update_fields=["expires_at", "updated_at"])
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+
+    with tenant_context(s1pg["tenant"].id):
+        with user_context(s1pg["recipient"].id):
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL ROLE mova_app")
+            assert refresh_grant(grant, actor=s1pg["recipient"]).status == "pending"
+            assert fetch_grant_for_user(
+                tenant=s1pg["tenant"], user=s1pg["recipient"], grant_id=grant_id
+            ).status == "pending"
+
+    grant.refresh_from_db()
+    conversion.refresh_from_db()
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert conversion.status == DelegationConversion.Status.LINKED
+    assert legacy.status == Delegation.Status.ACTIVE
+
+    activate_conversion(
+        actor=s1pg["operator"],
+        tenant=s1pg["tenant"],
+        conversion_id=conversion.id,
+    )
+    grant.refresh_from_db()
+    conversion.refresh_from_db()
+    legacy.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.EXPIRED
+    assert conversion.status == DelegationConversion.Status.CLOSED
+    assert conversion.legacy_revoked_by_id == s1pg["operator"].id
+    assert conversion.legacy_revoked_at == conversion.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_governance_cancel_reproposal_and_rejection(s1pg):
+    from django.db import transaction
+    from django.utils import timezone
+
+    from platform_core.authorization.conversion_service import (
+        close_rejected_governance_locked,
+        repropose_governance,
+    )
+    from platform_core.authorization.models import (
+        Delegation,
+        DelegationConversion,
+        DelegationGrant,
+        GovernanceChange,
+    )
+
+    _linked, grant_id, original_change = _s2_linked_sensitive_pg(s1pg)
+    with transaction.atomic():
+        locked = GovernanceChange.objects.select_for_update().get(id=original_change.id)
+        locked.status = GovernanceChange.Status.CANCELLED
+        locked.version += 1
+        locked.save(update_fields=["status", "version", "updated_at"])
+
+    grant = DelegationGrant.objects.get(id=grant_id)
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert conversion.status == DelegationConversion.Status.LINKED
+    assert legacy.status == Delegation.Status.ACTIVE
+
+    reproposed = repropose_governance(
+        actor=s1pg["delegator"], tenant=s1pg["tenant"], grant_id=grant_id
+    )
+    new_change_id = reproposed["governance_change_id"]
+    with transaction.atomic():
+        locked = GovernanceChange.objects.select_for_update().get(id=new_change_id)
+        locked.status = GovernanceChange.Status.REJECTED
+        locked.checker = s1pg["operator"]
+        locked.decided_at = timezone.now()
+        locked.version += 1
+        locked.save(
+            update_fields=["status", "checker", "decided_at", "version", "updated_at"]
+        )
+        close_rejected_governance_locked(change=locked, actor=s1pg["operator"])
+
+    grant.refresh_from_db()
+    conversion.refresh_from_db()
+    legacy.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.REVOKED
+    assert conversion.status == DelegationConversion.Status.CLOSED
+    assert conversion.legacy_revoked_by_id == s1pg["operator"].id
+    assert conversion.legacy_revoked_at == conversion.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_governance_expiry_settles_apply_failed_and_closes_conversion(s1pg):
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from platform_core.authorization.delegation_service import accept_grant
+    from platform_core.authorization.governance import apply_change
+    from platform_core.authorization.models import (
+        Delegation,
+        DelegationConversion,
+        DelegationGrant,
+        GovernanceChange,
+    )
+
+    _linked, grant_id, change = _s2_linked_sensitive_pg(s1pg)
+    accept_grant(
+        tenant=s1pg["tenant"], actor=s1pg["recipient"], grant_id=grant_id
+    )
+    grant = DelegationGrant.objects.get(id=grant_id)
+    expiry_boundary = grant.expires_at + timedelta(seconds=1)
+
+    with transaction.atomic():
+        locked = GovernanceChange.objects.select_for_update().get(id=change.id)
+        locked.status = GovernanceChange.Status.APPROVED
+        locked.checker = s1pg["operator"]
+        locked.decided_at = timezone.now()
+        locked.version += 1
+        locked.save(
+            update_fields=["status", "checker", "decided_at", "version", "updated_at"]
+        )
+
+    with patch(
+        "platform_core.authorization.delegation_service.timezone.now",
+        return_value=expiry_boundary,
+    ):
+        with transaction.atomic():
+            locked = GovernanceChange.objects.select_for_update().get(id=change.id)
+            apply_change(locked, s1pg["operator"])
+
+    change.refresh_from_db()
+    grant.refresh_from_db()
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    legacy = Delegation.objects.get(id=s1pg["legacy"].id)
+    assert change.status == GovernanceChange.Status.APPLY_FAILED
+    assert change.failure_reason.startswith("expired:")
+    assert grant.status == DelegationGrant.Status.EXPIRED
+    assert conversion.status == DelegationConversion.Status.CLOSED
+    assert conversion.legacy_revoked_by_id == s1pg["operator"].id
+    assert conversion.legacy_revoked_at == conversion.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_suspended_and_revoked_actor_set_null_preserves_timestamps(s1pg):
+    from platform_core.authorization.delegation_service import (
+        accept_grant,
+        create_grant,
+        reactivate_grant,
+        revoke_grant,
+        suspend_grant,
+    )
+    from platform_core.authorization.models import DelegationGrant
+
+    grant_data, _change = create_grant(
+        actor=s1pg["delegator"],
+        delegator_membership=s1pg["delegator_tm"],
+        tenant=s1pg["tenant"],
+        recipient_membership_id=s1pg["recipient_tm"].id,
+        source_assignment_id=s1pg["std_assignment"].id,
+        scope_type="tenant",
+        permission_codes=["tenant.read"],
+        reason="actor SET_NULL evidence test",
+        effective_from=s1pg["legacy"].effective_from,
+        expires_at=s1pg["legacy"].effective_to,
+    )
+    grant_id = grant_data["id"]
+    accept_grant(
+        tenant=s1pg["tenant"], actor=s1pg["recipient"], grant_id=grant_id
+    )
+    suspender = _s2_owner_user_pg(s1pg, "s2pg-suspender@mova.local")
+    suspend_grant(
+        tenant=s1pg["tenant"], actor=suspender, grant_id=grant_id,
+        reason="test suspension actor deletion",
+    )
+    grant = DelegationGrant.objects.get(id=grant_id)
+    suspended_at = grant.suspended_at
+    suspender.delete()
+    grant.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.SUSPENDED
+    assert grant.suspended_by_id is None
+    assert grant.suspended_at == suspended_at
+
+    reactivate_grant(
+        tenant=s1pg["tenant"], actor=s1pg["operator"], grant_id=grant_id
+    )
+    revoker = _s2_owner_user_pg(s1pg, "s2pg-revoker@mova.local")
+    revoke_grant(
+        tenant=s1pg["tenant"], actor=revoker, grant_id=grant_id,
+        reason="test revocation actor deletion",
+    )
+    grant.refresh_from_db()
+    revoked_at = grant.revoked_at
+    revoker.delete()
+    grant.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.REVOKED
+    assert grant.revoked_by_id is None
+    assert grant.revoked_at == revoked_at

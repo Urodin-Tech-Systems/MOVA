@@ -487,6 +487,21 @@ def apply_change(change: GovernanceChange, actor) -> dict:
                 result = apply_governance_approval(change, actor)
             except DelegationLifecycleError as exc:
                 raise GovernanceError(exc.code, exc.message, exc.status) from exc
+            if change.status == GovernanceChange.Status.APPLY_FAILED:
+                _audit_and_outbox(
+                    change,
+                    actor,
+                    "authorization.delegation_grant.governance_apply_failed",
+                    None,
+                    {**result, "governance_change_id": str(change.id),
+                     "failure_reason": change.failure_reason},
+                    "authorization.delegation_grant.governance_apply_failed",
+                    "delegation_grant",
+                    result["id"],
+                    {**result, "governance_change_id": str(change.id),
+                     "failure_reason": change.failure_reason},
+                )
+                return result
             _audit_and_outbox(
                 change,
                 actor,
