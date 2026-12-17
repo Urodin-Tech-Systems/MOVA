@@ -64,6 +64,8 @@ function grantFixture(overrides: Record<string, unknown>) {
     suspended_at: null,
     revoked_by_id: null,
     revoked_at: null,
+    withdrawn_by_id: null,
+    withdrawn_at: null,
     status_reason: "",
     effective_from: "2026-12-15T00:00:00Z",
     expires_at: "2027-01-01T00:00:00Z",
@@ -77,6 +79,14 @@ function grantFixture(overrides: Record<string, unknown>) {
 }
 
 const AWAITING = grantFixture({});
+const WITHDRAWN = grantFixture({
+  id: "g3",
+  status: "withdrawn",
+  lifecycle_state: "withdrawn",
+  withdrawn_by_id: "u2",
+  withdrawn_at: "2026-12-17T09:00:00Z",
+});
+
 const SENSITIVE = grantFixture({
   id: "g2",
   delegator_id: "u1",
@@ -171,10 +181,14 @@ describe("delegations page", () => {
   });
 
   it("renders lifecycle states, create form and party/manager actions", async () => {
-    installFetch(["authorization.delegation.read", "authorization.delegation.manage"], [AWAITING, SENSITIVE]);
+    installFetch(
+      ["authorization.delegation.read", "authorization.delegation.manage"],
+      [AWAITING, SENSITIVE, WITHDRAWN],
+    );
     renderPage();
     expect(await screen.findByText("Awaiting acceptance")).toBeTruthy();
     expect(screen.getByText("Awaiting acceptance and governance approval")).toBeTruthy();
+    expect(screen.getAllByText("Withdrawn").length).toBeGreaterThan(0);
     expect(screen.getByText(/Sensitive/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create grant" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();

@@ -1,29 +1,26 @@
-"""D3.6b S1 conversion preparation and linkage service.
+"""
+D3.6b S1/S2 conversion preparation, linkage and lifecycle service.
 
-Scope (ADR-030 S0 record; S1 slice only):
+S1 prepares provenance and links an exact delegator-created grant. S2
+adds service-only atomic activation/closure: the grant, conversion and
+legacy authority transition together, with durable completion/closure
+and legacy-revocation evidence. No conversion API, CLI, operator UI,
+notification dispatcher or scheduler is added in this slice.
 
-- ``prepare_conversion`` re-classifies one legacy ``Delegation`` under an
-  explicit tenant/organization context, verifies its SHA-256 fingerprint
-  against the operator-supplied inventory value, and persists a
-  ``DelegationConversion`` provenance row. It never creates a grant and
-  never mutates the legacy row. The migration operator only prepares;
-  the delegator personally creates the grant through D3.5 later (R1).
-- ``link_grant`` binds a pending, delegator-created grant to a prepared
-  conversion after exact snapshot matching, R1 creation-evidence checks
-  and sensitive-governance verification. It does NOT activate the grant
-  and does NOT revoke legacy authority (later slices).
-
-Attestation (R11 re-preparation): ``reprep_attestation_*`` fields are
+Attestation (R11 re-preparation): reprep_attestation_* fields are
 evidence metadata only -- attestor identity, timestamp, and the SHA-256
 binding to the exact re-prepared fingerprint payload. No cryptographic
 signature is produced or verified by this system.
 
 Lock ordering (canonical subset; see ADR-030 technical direction):
-prepare (re-preparation) locks DelegationConversion -> legacy
-Delegation; prepare (new) locks only the legacy row and relies on the
-partial unique constraint; link locks DelegationGrant ->
-DelegationConversion -> legacy Delegation. A transaction that locks
-the legacy row first never subsequently row-locks a conversion row.
+governance activation/closure locks GovernanceChange -> Grant ->
+Conversion -> Legacy; non-governance lifecycle locks Grant ->
+Conversion -> Legacy. Link locks Grant -> Conversion -> Legacy.
+Preparation locks the legacy row (re-preparation may first lock its
+active conversion); a transaction that locks legacy first never later
+row-locks a conversion.
+
+
 """
 
 from __future__ import annotations
@@ -47,6 +44,7 @@ from platform_core.authorization.legacy_inventory import (
 from platform_core.authorization.models import (
     Delegation,
     DelegationConversion,
+    DelegationGrant,
     RoleAssignment,
 )
 from platform_core.authorization.services import evaluate_authorization
@@ -104,6 +102,20 @@ def serialize_conversion(conv: DelegationConversion) -> dict:
         "reprep_snapshot_sha256": conv.reprep_snapshot_sha256 or None,
         "linked_by_id": str(conv.linked_by_id) if conv.linked_by_id else None,
         "linked_at": conv.linked_at.isoformat() if conv.linked_at else None,
+        "completed_by_id": str(conv.completed_by_id) if conv.completed_by_id else None,
+        "completed_at": conv.completed_at.isoformat() if conv.completed_at else None,
+        "completion_kind": conv.completion_kind,
+        "closed_by_id": str(conv.closed_by_id) if conv.closed_by_id else None,
+        "closed_at": conv.closed_at.isoformat() if conv.closed_at else None,
+        "legacy_revoked_by_id": (
+            str(conv.legacy_revoked_by_id) if conv.legacy_revoked_by_id else None
+        ),
+        "legacy_revoked_at": (
+            conv.legacy_revoked_at.isoformat() if conv.legacy_revoked_at else None
+        ),
+        "last_activation_blocker": conv.last_activation_blocker,
+        "last_blocked_fingerprint": conv.last_blocked_fingerprint,
+        "last_blocked_grant_version": conv.last_blocked_grant_version,
         "correlation_id": conv.correlation_id,
         "status_reason": conv.status_reason,
         "version": conv.version,
@@ -298,6 +310,14 @@ def prepare_conversion(
                 .order_by("created_at", "id")
                 .first()
             )
+            latest_historical = (
+                DelegationConversion.objects.filter(
+                    tenant=tenant,
+                    legacy_delegation_id=legacy_delegation_id,
+                )
+                .order_by("-created_at", "-id")
+                .first()
+            )
             record = classify_one_legacy_delegation(
                 tenant_id=tenant.id,
                 legacy_id=legacy_delegation_id,
@@ -339,6 +359,7 @@ def prepare_conversion(
                         legacy=legacy,
                         record=record,
                         existing=existing,
+                        latest_historical=latest_historical,
                         correlation_id=correlation_id,
                         reprep_attestation_by=reprep_attestation_by,
                         reprep_attested_at=reprep_attested_at,
@@ -375,6 +396,7 @@ def _prepare_locked(
     legacy,
     record,
     existing,
+    latest_historical,
     correlation_id,
     reprep_attestation_by,
     reprep_attested_at,
@@ -446,6 +468,43 @@ def _prepare_locked(
             },
             correlation_id,
         )
+    elif (
+        latest_historical is not None
+        and latest_historical.fingerprint != record["fingerprint"]
+    ):
+        # R11 also applies after a prior conversion has been closed or
+        # aborted. Keep that historical fingerprint intact and require a
+        # fresh, independent attestation before preparing a replacement.
+        expected_sha = snapshot_sha256(record["fingerprint_payload"])
+        if (
+            reprep_attestation_by is None
+            or reprep_attested_at is None
+            or not reprep_snapshot_sha256
+        ):
+            raise _err(
+                "attestation_required",
+                "Re-preparation after historical fingerprint drift requires approver attestation.",
+                409,
+            )
+        if reprep_snapshot_sha256 != expected_sha:
+            raise _err(
+                "attestation_mismatch",
+                "Attestation snapshot hash does not bind to the exact re-prepared snapshot.",
+                409,
+            )
+        if str(reprep_attestation_by.id) == str(actor.id):
+            raise _err("attestation_forbidden", "Attestor must differ from the operator.", 403)
+        if not _direct_manage(reprep_attestation_by, tenant, organization):
+            raise _err(
+                "attestation_forbidden",
+                "Attestor must hold direct delegation-management authority.",
+                403,
+            )
+        attestation_fields = {
+            "reprep_attestation_by": reprep_attestation_by,
+            "reprep_attested_at": reprep_attested_at,
+            "reprep_snapshot_sha256": reprep_snapshot_sha256,
+        }
     source_assignment = RoleAssignment.objects.filter(
         id=record["source_assignment_id"], tenant=tenant
     ).first()
@@ -487,6 +546,19 @@ def _prepare_locked(
             "classification": conv.classification,
             "permission_codes": conv.permission_codes,
             "contains_sensitive_permissions": record["contains_sensitive_permissions"],
+            "prior_conversion_id": (
+                str(latest_historical.id) if latest_historical is not None else None
+            ),
+            "prior_fingerprint": (
+                latest_historical.fingerprint if latest_historical is not None else None
+            ),
+            "reprep_attestation_by_id": (
+                str(reprep_attestation_by.id) if reprep_attestation_by else None
+            ),
+            "reprep_attested_at": (
+                reprep_attested_at.isoformat() if reprep_attested_at else None
+            ),
+            "reprep_snapshot_sha256": reprep_snapshot_sha256 or "",
             "correlation_id": correlation_id,
         },
         correlation_id,
@@ -685,10 +757,10 @@ def _link_locked(*, actor, tenant, organization, conversion_id, grant_id, correl
         raise _err(
             "manual_disposition_required", f"Conversion in state '{conv.status}' cannot link.", 409
         )
-    if grant.status != grant.Status.PENDING:
+    if grant.status not in (grant.Status.PENDING, grant.Status.ACTIVE):
         raise _err(
             "manual_disposition_required",
-            f"Only a pending grant can be linked in S1 (current: '{grant.status}').",
+            f"Only a pending or exact active grant can be linked (current: '{grant.status}').",
             409,
         )
     _verify_creation_evidence(grant)
@@ -741,6 +813,24 @@ def _link_locked(*, actor, tenant, organization, conversion_id, grant_id, correl
             "Source authority is no longer valid for this grant.",
             409,
         )
+    if grant.status == grant.Status.ACTIVE:
+        if (
+            not grant.accepted_at
+            or grant.accepted_by_id != grant.recipient_id
+            or (
+                sensitive_codes(grant_codes)
+                and not grant.governance_approved_at
+            )
+        ):
+            raise _err(
+                "manual_disposition_required",
+                "Active grant lacks complete recipient/governance evidence.",
+                409,
+            )
+        return complete_existing_active_locked(
+            conv=conv, grant=grant, legacy=legacy,
+            actor=actor, correlation_id=correlation_id,
+        )
     before = serialize_conversion(conv)
     conv.resulting_grant = grant
     conv.status = DelegationConversion.Status.LINKED
@@ -782,3 +872,545 @@ def _link_locked(*, actor, tenant, organization, conversion_id, grant_id, correl
         correlation_id,
     )
     return serialized
+
+
+# --- S2 conversion activation and closure -----------------------------------
+
+def _locked_conversion_for_grant(grant):
+    """Lock the linked provenance row after its grant (canonical S2 order)."""
+    return (
+        DelegationConversion.objects.select_for_update()
+        .filter(
+            tenant_id=grant.tenant_id,
+            resulting_grant_id=grant.id,
+            status=DelegationConversion.Status.LINKED,
+        )
+        .first()
+    )
+
+
+def close_conversion_locked(
+    *, grant, actor, reason, grant_status, revoke_legacy, correlation_id=""
+):
+    """Close a linked conversion while the caller holds the grant lock.
+
+    Lock order is grant -> conversion -> legacy. Governance callers must
+    already hold GovernanceChange before entering this function.
+    """
+    conv = _locked_conversion_for_grant(grant)
+    if conv is None:
+        return None
+    legacy = (
+        Delegation.objects.select_for_update()
+        .filter(id=conv.legacy_delegation_id, tenant_id=grant.tenant_id)
+        .first()
+    )
+    if legacy is None or legacy.status != Delegation.Status.ACTIVE:
+        raise _err(
+            "manual_disposition_required",
+            "Linked legacy authority is not active; closure requires manual disposition.",
+            409,
+        )
+    if conv.status != DelegationConversion.Status.LINKED:
+        raise _err("invalid_state", "Only a linked conversion can be closed.", 409)
+
+    now = timezone.now()
+    before_conv = serialize_conversion(conv)
+    before_grant = delegation_service.serialize_grant(grant)
+
+    conv.status = DelegationConversion.Status.CLOSED
+    conv.closed_by = actor
+    conv.closed_at = now
+    conv.legacy_revoked_by = actor if revoke_legacy else None
+    conv.legacy_revoked_at = now if revoke_legacy else None
+    conv.status_reason = (reason or "Conversion closed.").strip()
+    conv.version += 1
+    conv.save(
+        update_fields=[
+            "status", "closed_by", "closed_at",
+            "legacy_revoked_by", "legacy_revoked_at",
+            "status_reason", "version", "updated_at",
+        ]
+    )
+
+    grant.status = grant_status
+    grant.status_reason = (reason or "Conversion closed.").strip()
+    grant.version += 1
+    update_fields = ["status", "status_reason", "version", "updated_at"]
+    if grant_status == grant.Status.WITHDRAWN:
+        grant.withdrawn_by = actor
+        grant.withdrawn_at = now
+        update_fields += ["withdrawn_by", "withdrawn_at"]
+    elif grant_status == grant.Status.REVOKED:
+        grant.revoked_by = actor
+        grant.revoked_at = now
+        update_fields += ["revoked_by", "revoked_at"]
+    grant.save(update_fields=update_fields)
+
+    if revoke_legacy:
+        legacy.status = Delegation.Status.REVOKED
+        legacy.revoked_by = actor
+        legacy.revoked_at = now
+        legacy.revocation_reason = (reason or "Legacy authority revoked.").strip()
+        legacy.save(
+            update_fields=[
+                "status", "revoked_by", "revoked_at",
+                "revocation_reason", "updated_at",
+            ]
+        )
+
+    _audit_and_outbox(
+        conv, actor, "authorization.delegation_conversion.close",
+        before_conv, serialize_conversion(conv),
+        "authorization.delegation_conversion.closed",
+        {
+            "conversion_id": str(conv.id),
+            "legacy_delegation_id": str(legacy.id),
+            "resulting_grant_id": str(grant.id),
+            "grant_status": grant.status,
+            "legacy_revoked": bool(revoke_legacy),
+            "legacy_revoked_by_id": (
+                str(conv.legacy_revoked_by_id) if conv.legacy_revoked_by_id else None
+            ),
+            "legacy_revoked_at": (
+                conv.legacy_revoked_at.isoformat() if conv.legacy_revoked_at else None
+            ),
+            "reason": conv.status_reason,
+        },
+        correlation_id,
+    )
+    delegation_service._audit(
+        grant, actor, f"authorization.delegation_grant.{grant_status}",
+        before_grant, delegation_service.serialize_grant(grant),
+        f"authorization.delegation_grant.{grant_status}", correlation_id,
+    )
+    return conv
+
+
+def _record_activation_blocker(
+    *, conv, grant, actor, blocker, observed_fingerprint, correlation_id=""
+):
+    if (
+        conv.last_activation_blocker == blocker
+        and conv.last_blocked_fingerprint == observed_fingerprint
+        and conv.last_blocked_grant_version == grant.version
+    ):
+        return False
+
+    before = serialize_conversion(conv)
+    conv.last_activation_blocker = blocker
+    conv.last_blocked_fingerprint = observed_fingerprint
+    conv.last_blocked_grant_version = grant.version
+    conv.version += 1
+    conv.save(
+        update_fields=[
+            "last_activation_blocker",
+            "last_blocked_fingerprint",
+            "last_blocked_grant_version",
+            "version",
+            "updated_at",
+        ]
+    )
+    _audit_and_outbox(
+        conv,
+        actor,
+        "authorization.delegation_conversion.activation_blocked",
+        before,
+        serialize_conversion(conv),
+        "authorization.delegation_conversion.activation_blocked",
+        {
+            "conversion_id": str(conv.id),
+            "legacy_delegation_id": str(conv.legacy_delegation_id),
+            "resulting_grant_id": str(grant.id),
+            "blocker": blocker,
+            "prepared_fingerprint": conv.fingerprint,
+            "observed_fingerprint": observed_fingerprint,
+            "grant_version": grant.version,
+            "correlation_id": correlation_id,
+        },
+        correlation_id,
+    )
+    return False
+
+
+def activate_conversion_locked(*, grant, actor, correlation_id=""):
+    """Complete a linked conversion when all ordinary activation gates pass.
+
+    The caller holds a transaction and the grant row lock. This function
+    then locks conversion and legacy in the canonical order.
+    """
+    conv = _locked_conversion_for_grant(grant)
+    if conv is None:
+        return False
+    legacy = (
+        Delegation.objects.select_for_update()
+        .filter(id=conv.legacy_delegation_id, tenant_id=grant.tenant_id)
+        .first()
+    )
+    if legacy is None or legacy.status != Delegation.Status.ACTIVE:
+        raise _err(
+            "manual_disposition_required",
+            "Linked legacy authority is not active; conversion requires review.",
+            409,
+        )
+    now = timezone.now()
+    if grant.expires_at and grant.expires_at <= now:
+        close_conversion_locked(
+            grant=grant, actor=actor,
+            reason="Preserved grant window expired before conversion activation.",
+            grant_status=grant.Status.EXPIRED,
+            revoke_legacy=True,
+            correlation_id=correlation_id,
+        )
+        return False
+    codes = delegation_service._permission_codes(grant)
+    blocker = delegation_service._activation_blocker(
+        grant, codes, now, allow_conversion=True
+    )
+    if blocker is not None:
+        return _record_activation_blocker(
+            conv=conv,
+            grant=grant,
+            actor=actor,
+            blocker=blocker,
+            observed_fingerprint=conv.fingerprint,
+            correlation_id=correlation_id,
+        )
+
+    org_id = str(conv.organization_id) if conv.organization_id else None
+    record = classify_one_legacy_delegation(
+        tenant_id=grant.tenant_id,
+        legacy_id=legacy.id,
+        organization_id=org_id,
+    )
+    if record["fingerprint"] != conv.fingerprint:
+        # R11: never silently replace the prepared fingerprint. Keep the
+        # original provenance immutable, persist the observed drift as a
+        # blocker, and leave grant/legacy authority unchanged for manual
+        # disposition or a separately attested re-preparation.
+        return _record_activation_blocker(
+            conv=conv,
+            grant=grant,
+            actor=actor,
+            blocker="fingerprint_drift",
+            observed_fingerprint=record["fingerprint"],
+            correlation_id=correlation_id,
+        )
+
+    before_conv = serialize_conversion(conv)
+    before_grant = delegation_service.serialize_grant(grant)
+    grant.status = grant.Status.ACTIVE
+    grant.version += 1
+    grant.save(update_fields=["status", "version", "updated_at"])
+
+    conv.status = DelegationConversion.Status.COMPLETED
+    conv.completed_by = actor
+    conv.completed_at = now
+    conv.completion_kind = "activation"
+    conv.legacy_revoked_by = actor
+    conv.legacy_revoked_at = now
+    conv.last_activation_blocker = ""
+    conv.version += 1
+    conv.save(
+        update_fields=[
+            "status", "completed_by", "completed_at", "completion_kind",
+            "legacy_revoked_by", "legacy_revoked_at",
+            "last_activation_blocker", "version", "updated_at",
+        ]
+    )
+
+    legacy.status = Delegation.Status.REVOKED
+    legacy.revoked_by = actor
+    legacy.revoked_at = now
+    legacy.revocation_reason = "Replaced atomically by DelegationGrant conversion."
+    legacy.save(
+        update_fields=[
+            "status", "revoked_by", "revoked_at", "revocation_reason", "updated_at",
+        ]
+    )
+
+    _audit_and_outbox(
+        conv, actor, "authorization.delegation_conversion.complete",
+        before_conv, serialize_conversion(conv),
+        "authorization.delegation_conversion.completed",
+        {
+            "conversion_id": str(conv.id),
+            "legacy_delegation_id": str(legacy.id),
+            "resulting_grant_id": str(grant.id),
+            "completion_kind": conv.completion_kind,
+            "fingerprint": conv.fingerprint,
+            "legacy_revoked_by_id": (
+                str(conv.legacy_revoked_by_id) if conv.legacy_revoked_by_id else None
+            ),
+            "legacy_revoked_at": (
+                conv.legacy_revoked_at.isoformat() if conv.legacy_revoked_at else None
+            ),
+        },
+        correlation_id,
+    )
+    delegation_service._audit(
+        grant, actor, "authorization.delegation_grant.activated",
+        before_grant, delegation_service.serialize_grant(grant),
+        "authorization.delegation_grant.activated", correlation_id,
+    )
+    return True
+
+
+def complete_existing_active_locked(
+    *, conv, grant, legacy, actor, correlation_id=""
+):
+    """R7: link an exact existing ACTIVE grant and revoke legacy atomically.
+
+    The caller holds locks in grant -> conversion -> legacy order. No
+    activation transition/audit is fabricated because the grant was
+    already active before conversion.
+    """
+    if (
+        conv.status != DelegationConversion.Status.PREPARED
+        or grant.status != grant.Status.ACTIVE
+        or legacy.status != Delegation.Status.ACTIVE
+    ):
+        raise _err("manual_disposition_required", "R7 linkage preconditions are not met.", 409)
+    now = timezone.now()
+    before = serialize_conversion(conv)
+    conv.resulting_grant = grant
+    conv.status = DelegationConversion.Status.COMPLETED
+    conv.linked_by = actor
+    conv.linked_at = now
+    conv.completed_by = actor
+    conv.completed_at = now
+    conv.completion_kind = "link_existing_active"
+    conv.legacy_revoked_by = actor
+    conv.legacy_revoked_at = now
+    conv.version += 1
+    try:
+        conv.full_clean()
+    except ValidationError as exc:
+        raise _err("validation_error", f"Conversion validation failed: {exc}", 400) from None
+    conv.save(
+        update_fields=[
+            "resulting_grant", "status", "linked_by", "linked_at",
+            "completed_by", "completed_at", "completion_kind",
+            "legacy_revoked_by", "legacy_revoked_at",
+            "version", "updated_at",
+        ]
+    )
+    legacy.status = Delegation.Status.REVOKED
+    legacy.revoked_by = actor
+    legacy.revoked_at = now
+    legacy.revocation_reason = "Replaced by an identical existing active DelegationGrant."
+    legacy.save(
+        update_fields=[
+            "status", "revoked_by", "revoked_at", "revocation_reason", "updated_at",
+        ]
+    )
+    _audit_and_outbox(
+        conv, actor, "authorization.delegation_conversion.complete",
+        before, serialize_conversion(conv),
+        "authorization.delegation_conversion.completed",
+        {
+            "conversion_id": str(conv.id),
+            "legacy_delegation_id": str(legacy.id),
+            "resulting_grant_id": str(grant.id),
+            "completion_kind": "link_existing_active",
+            "fingerprint": conv.fingerprint,
+            "legacy_revoked_by_id": (
+                str(conv.legacy_revoked_by_id) if conv.legacy_revoked_by_id else None
+            ),
+            "legacy_revoked_at": (
+                conv.legacy_revoked_at.isoformat() if conv.legacy_revoked_at else None
+            ),
+        },
+        correlation_id,
+    )
+    return serialize_conversion(conv)
+
+
+def close_rejected_governance_locked(*, change, actor):
+    """R3: close a linked sensitive conversion on Tier-2 rejection.
+
+    GovernanceChange must already be locked by the caller.
+    """
+    grant = delegation_service._locked(change.target_id, change.tenant)
+    if grant is None:
+        return None
+    return close_conversion_locked(
+        grant=grant, actor=actor,
+        reason="Tier-2 governance rejected the sensitive conversion.",
+        grant_status=grant.Status.REVOKED,
+        revoke_legacy=True,
+    )
+
+
+def activate_conversion(
+    *, actor, tenant, conversion_id, organization_id=None, correlation_id=""
+):
+    """Operator recovery primitive; intentionally not exposed through API/UI."""
+    probe = None
+    with tenant_context(tenant.id):
+        probe = DelegationConversion.objects.filter(
+            id=conversion_id, tenant=tenant
+        ).first()
+    if probe is None and organization_id:
+        with tenant_context(tenant.id, str(organization_id)):
+            probe = DelegationConversion.objects.filter(
+                id=conversion_id, tenant=tenant
+            ).first()
+    if probe is None:
+        raise _err("not_found", "Conversion was not found.", 404)
+    org_id = str(probe.organization_id) if probe.organization_id else None
+    if organization_id and str(organization_id) != str(org_id or ""):
+        raise _err("invalid_organization", "Conversion organization mismatch.", 400)
+    with tenant_context(tenant.id, org_id):
+        organization = Organization.objects.filter(
+            id=org_id, tenant=tenant
+        ).first() if org_id else None
+        if not _direct_manage(actor, tenant, organization):
+            raise _err("forbidden", "Direct delegation-management authority required.", 403)
+        with transaction.atomic():
+            conv = DelegationConversion.objects.filter(
+                id=conversion_id, tenant=tenant
+            ).first()
+            if conv is None or conv.resulting_grant_id is None:
+                raise _err("invalid_state", "Conversion is not linked to a grant.", 409)
+            grant = delegation_service._locked(conv.resulting_grant_id, tenant)
+            if grant is None:
+                raise _err("not_found", "Linked grant was not found.", 404)
+            if conv.status == DelegationConversion.Status.COMPLETED:
+                return serialize_conversion(conv)
+            if conv.status != DelegationConversion.Status.LINKED:
+                raise _err("invalid_state", "Only linked conversions can activate.", 409)
+            activate_conversion_locked(
+                grant=grant, actor=actor, correlation_id=correlation_id
+            )
+            conv.refresh_from_db()
+            return serialize_conversion(conv)
+
+
+def repropose_governance(
+    *, actor, tenant, grant_id, organization_id=None
+):
+    """Recovery primitive to replace a cancelled/rejected governance proposal.
+
+    The old GovernanceChange is locked before the grant (canonical governance
+    lock order). Only the original delegator may re-propose; the migration
+    operator cannot become the maker (R1).
+    """
+    from platform_core.authorization.governance import propose_change
+    from platform_core.authorization.models import GovernanceChange
+
+    with tenant_context(tenant.id):
+        probe = DelegationGrant.objects.filter(id=grant_id, tenant=tenant).first()
+    if probe is None and organization_id:
+        with tenant_context(tenant.id, str(organization_id)):
+            probe = DelegationGrant.objects.filter(id=grant_id, tenant=tenant).first()
+    if probe is None:
+        raise _err("not_found", "Grant was not found.", 404)
+    org_id = str(probe.organization_id) if probe.organization_id else None
+    if organization_id and str(organization_id) != str(org_id or ""):
+        raise _err("invalid_organization", "Grant organization mismatch.", 400)
+    old_id = probe.governance_change_id
+    if old_id is None:
+        raise _err("invalid_state", "Grant has no governance proposal to recover.", 409)
+
+    with tenant_context(tenant.id, org_id):
+        organization = Organization.objects.filter(
+            id=org_id, tenant=tenant
+        ).first() if org_id else None
+        with transaction.atomic():
+            # GovernanceChange -> Grant is the required lock order for this
+            # governance recovery path. The probe above is deliberately
+            # non-locking and is revalidated after both locks are held.
+            old = (
+                GovernanceChange.objects.select_for_update()
+                .filter(id=old_id, tenant=tenant)
+                .first()
+            )
+            if old is None:
+                raise _err("not_found", "Previous governance proposal was not found.", 404)
+            grant = delegation_service._locked(grant_id, tenant)
+            if grant is None:
+                raise _err("not_found", "Grant was not found.", 404)
+            if grant.governance_change_id != old.id:
+                raise _err(
+                    "version_conflict",
+                    "Grant governance proposal changed concurrently.",
+                    409,
+                )
+            if str(actor.id) != str(grant.delegator_id):
+                raise _err(
+                    "forbidden",
+                    "Only the original delegator may re-propose governance.",
+                    403,
+                )
+            if grant.status != DelegationGrant.Status.PENDING:
+                raise _err("invalid_state", "Only pending grants can be re-proposed.", 409)
+            if not delegation_service._source_still_valid(grant, timezone.now()):
+                raise _err(
+                    "privilege_escalation_blocked",
+                    "The original delegator no longer holds the source authority.",
+                    403,
+                )
+            if old.status not in (
+                GovernanceChange.Status.CANCELLED,
+                GovernanceChange.Status.REJECTED,
+                GovernanceChange.Status.APPLY_FAILED,
+            ):
+                raise _err(
+                    "invalid_state",
+                    "Existing governance proposal is not recoverable.",
+                    409,
+                )
+            codes = delegation_service._permission_codes(grant)
+            if not sensitive_codes(codes):
+                raise _err(
+                    "invalid_state",
+                    "Grant does not require Tier-2 governance.",
+                    409,
+                )
+            before = delegation_service.serialize_grant(grant)
+            next_version = grant.version + 1
+            snapshot = {
+                "grant_id": str(grant.id),
+                "delegator_id": str(grant.delegator_id),
+                "recipient_id": str(grant.recipient_id),
+                "source_assignment_id": str(grant.source_assignment_id),
+                "scope_id": str(grant.scope_id),
+                "permission_codes": codes,
+                "sensitive_permission_codes": sensitive_codes(codes),
+                "organization_id": str(grant.organization_id) if grant.organization_id else None,
+                "effective_from": grant.effective_from.isoformat(),
+                "expires_at": grant.expires_at.isoformat(),
+                "grant_version": next_version,
+            }
+            change = propose_change(
+                tenant=tenant,
+                organization=organization,
+                change_type=GovernanceChange.ChangeType.DELEGATION_GRANT,
+                target_type="delegation_grant",
+                target_id=grant.id,
+                before=None,
+                after=snapshot,
+                reason=grant.reason or "Re-proposed after prior governance disposition.",
+                maker=actor,
+                expected_version=next_version,
+            )
+            grant.governance_change = change
+            grant.governance_approved_by = None
+            grant.governance_approved_at = None
+            grant.version = next_version
+            grant.save(
+                update_fields=[
+                    "governance_change", "governance_approved_by",
+                    "governance_approved_at", "version", "updated_at",
+                ]
+            )
+            delegation_service._audit(
+                grant,
+                actor,
+                "authorization.delegation_grant.governance_reproposed",
+                before,
+                delegation_service.serialize_grant(grant),
+                "authorization.delegation_grant.governance_reproposed",
+            )
+            return delegation_service.serialize_grant(grant)

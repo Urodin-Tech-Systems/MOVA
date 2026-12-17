@@ -1060,3 +1060,52 @@ Commands executed and results (2026-12-16, implementer): ruff check apps tests c
 Independent FCC QA (qa-engineer subagent, no-edit, round 1): FAIL - F1 MAJOR: org-bound prepare/link could not work under the restricted mova_app role (tenant-only probes made org-bound rows invisible; masked in tests by the BYPASSRLS seed connection); F2 MEDIUM: mandated regression command errored (test_d3_3 migration-reversal fixture; reproduced identically on clean HEAD e47ac00 in a separate worktree - pre-existing transactional-flush seeding interaction, not S1-caused) and the reversal test still targeted migration 0010; F3 LOW: error wording said "signed" snapshot; F4 LOW: attestation completeness not enforced at DB level (hash could be empty). Defect resolution: explicit organization_id contexts in prepare/link with scope-organization equality verification; d33 fixture idempotently reseeds system UnitTypes and the reversal test now targets 0013; wording corrected to "attested"; ck_dconv_attestation_complete strengthened (64-hex hash required when attested; clean() all-three-parts; db_default sentinel handled). Round 2 independent re-verification (same no-edit agent, own executed runs incl. 10 fresh adversarial probes under SET ROLE mova_app): PASS - all four findings fixed, mandated regression command 74 passed with no error, PG suite 56 passed/1 skipped, no remaining defects. Unverified: validation-environment RLS suite (disposable DB not provisioned), org-bound activation-hold under mova_app specifically (proven on SQLite service+API and tenant-scope PG), API-level prepare/link (no endpoints in S1 scope by design).
 
 Not committed, merged, deployed or released. No production connection, inventory, conversion, notification, revocation or deployment occurred; no scheduler activated. Production prerequisites from ADR-030 remain TBD blockers (named operator, separate approver, alert owner, email-provider ownership/evidence, sweep scheduling + heartbeat monitoring, PITR/backup verification, missed-heartbeat drill). S2-S6 remain subject to separate authorization.
+
+
+## Increment 1.2-D3.6b S2 - Conversion Activation & Closure (2026-12-17)
+
+Implemented locally on branch feat/1.2-d3.6b-s2-conversion-activation from main 1a62b77 (D3.6b S1 PR #29 merged). This is the approved S2 lifecycle slice only. No production operations.
+
+### Implementation
+
+- Schema: authorization migrations 0014-0017. 0014 adds COMPLETED/CLOSED conversion states, completion/closure evidence, blocker evidence and global DelegationGrant WITHDRAWN evidence. 0015 is the compatibility marker for the corrected 0014 schema. 0016 relaxes governance-approval, suspension and revocation actor/timestamp checks so SET_NULL actor deletion preserves timestamps. 0017 adds legacy-revocation actor/timestamp evidence and updates the PostgreSQL completed-row immutability trigger.
+- Atomic activation: recipient acceptance or Tier-2 governance approval activates the pending grant, completes the linked conversion and revokes legacy authority under Grant -> Conversion -> Legacy locks; governance paths hold GovernanceChange first. All state, audit and outbox writes share one transaction.
+- R7: an exact identical ACTIVE grant is linked and completed with completion_kind=link_existing_active; no duplicate grant and no fabricated grant-activation audit.
+- Closure: global recipient WITHDRAWN; linked withdrawal closes the conversion while preserving active legacy authority. Administrative revocation and Tier-2 rejection close the conversion and revoke grant + legacy atomically. Governance cancellation preserves LINKED/PENDING + legacy ACTIVE. repropose_governance locks the prior GovernanceChange before the grant and retains the original delegator as maker.
+- Expiry/governance: reads do not expire or close linked conversions. The service-only operator recovery path closes an expired linked conversion, marks the grant EXPIRED and revokes legacy authority. Governance application that encounters linked expiry settles APPLY_FAILED with closure in the same transaction.
+- Read semantics: refresh_grant, detail lookup and list/detail API GET paths are side-effect free for linked and unlinked grants; no activation, expiry, revocation or closure occurs during reads.
+- R11: post-link fingerprint drift is persisted as an activation blocker; the original prepared fingerprint is not replaced. Re-preparation after drift in terminal conversion history requires a distinct direct-manage attestor and exact snapshot hash; the previous fingerprint remains in the historical conversion and the replacement outbox evidence.
+- Presentation: global WITHDRAWN is shown and filterable in the existing delegation UI; the API schema exposes withdrawn_by_id and withdrawn_at. No conversion activation controls or conversion API/CLI were added. No scheduler, notification dispatch, 30-day deadline sweep/reporting, or S3 evaluator snapshot work was included.
+
+### Verification executed (2026-12-17, implementer)
+
+- Complete SQLite suite: 248 passed, 27 skipped. SQLite is functional evidence only, not PostgreSQL/RLS proof.
+- PostgreSQL D3.6b security suite: 14 passed against a disposable PostgreSQL test database. Coverage includes FORCE RLS service activation/read as mova_app, concurrent prepare/link and accept-vs-revoke, linked expiry/read-only refresh, governance cancellation/re-proposal/rejection/APPLY_FAILED, actor SET_NULL deletion with timestamp/audit preservation, completion audit/outbox deduplication, and completed-row trigger enforcement.
+- Frontend: 45 tests passed; ESLint and TypeScript passed.
+- Ruff clean; Django system check 0 issues; makemigrations --check --dry-run reported no changes; OpenAPI validation 0 errors / 1 existing operationId warning; Docker Compose config and git diff --check passed.
+- Migrations 0014-0016 were applied to the local development PostgreSQL database at initial verification; migration 0017 was subsequently applied during fresh re-verification after confirming zero existing conversion rows. The PostgreSQL test database was reused with `--reuse-db`. No production database or data was accessed.
+
+### Remaining gate and release state
+
+This historical entry is superseded by the independent S2 review closeout recorded below: scoped code review approved PR preparation with no critical/high-severity implementation defect found. Work remains uncommitted and unpushed; no PR, merge, deployment, production conversion, notification dispatch or scheduler activation has occurred. R2/R4/R8/R9 remain deferred/not verified; S3-S6 and production prerequisites remain outside this slice.
+
+
+### Fresh re-verification addendum (2026-12-17, implementer)
+
+- Complete SQLite suite: **249 passed, 27 skipped** (PostgreSQL/validation-environment gates); SQLite is functional evidence only.
+- PostgreSQL D3.6b security suite: **14 passed** with the existing test database and --reuse-db; no database drop/recreation.
+- Frontend: **45 passed**; ESLint, TypeScript and Next.js production build passed. Ruff, Django system check, migration-drift check and git diff --check passed.
+- OpenAPI validation: 0 errors, 1 duplicate operation-ID warning for delegation-grant list/detail GET routes.
+- Local development PostgreSQL migration 0017_conversion_legacy_revocation_evidence was initially pending. Existing conversion count was zero; migration applied successfully; authorization migrations 0001-0017 then showed applied and migrate --check passed.
+- This was implementer re-verification, not independent FCC QA. No commit, push, PR, merge, deployment, production conversion, notification dispatch or scheduler activation.
+
+
+## Independent S2 review closeout (2026-12-17)
+
+- Decision: **APPROVED FOR SCOPED PR PREPARATION**. This is not approval of full ADR-030 completion, production readiness, commit, push, PR creation, merge or deployment.
+- Review: local implementation, migrations, API/UI changes, tests, ADR-030 and roadmap inspected. No critical/high-severity implementation defect identified in the S2 scope.
+- Evidence distinction: implementer verification recorded 249 backend tests passed / 27 skipped, a separate disposable-PostgreSQL D3.6b security run of 14 passed, 45 frontend tests passed, and lint/typecheck/build/Ruff/Django/migration-drift/diff checks passed. FCC did not independently execute the PostgreSQL or frontend suites in its own environment; its PostgreSQL test run skipped the 14 gated tests. Those passes remain implementer evidence, not FCC-run results.
+- Requirement disposition: R1 PASS; R2 DEFERRED / NOT VERIFIED; R3 PASS; R4 DEFERRED / NOT VERIFIED; R5 PASS; R6 PASS; R7 PASS; R8 DEFERRED / NOT VERIFIED; R9 DEFERRED / NOT VERIFIED; R10 PASS for the implemented no-extension rule only; R11 PASS.
+- Deferred scope: no executable deadline closure for activation-blocked records (R2), 30-day disposition tracking (R4), confirmed notification dispatch clock start (R8), or UTC 720-hour half-open deadline enforcement (R9) was implemented or verified in S2. These remain later D3.6b work.
+- No production conversion, notification dispatch, deadline sweep, scheduler activation, production data access or deployment occurred.
+- Release gate: deliberate S2-only staging and staged-diff review may proceed; commit/push/PR require separate explicit owner approval. Protected CI must pass, including PostgreSQL RLS/concurrency and frontend jobs, before any merge; merge requires separate explicit owner approval.

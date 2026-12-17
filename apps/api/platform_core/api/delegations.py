@@ -85,6 +85,8 @@ class DelegationGrantSchema(serializers.Serializer):
     suspended_at = serializers.DateTimeField(allow_null=True)
     revoked_by_id = serializers.UUIDField(allow_null=True)
     revoked_at = serializers.DateTimeField(allow_null=True)
+    withdrawn_by_id = serializers.UUIDField(allow_null=True)
+    withdrawn_at = serializers.DateTimeField(allow_null=True)
     status_reason = serializers.CharField()
     effective_from = serializers.DateTimeField(allow_null=True)
     expires_at = serializers.DateTimeField(allow_null=True)
