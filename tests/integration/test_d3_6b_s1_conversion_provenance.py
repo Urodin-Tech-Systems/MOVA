@@ -1,4 +1,4 @@
-"""D3.6b S1: DelegationConversion provenance, preparation and linkage.
+"""D3.6b S1/S2: conversion provenance, preparation, linkage and lifecycle.
 
 SQLite proves application/service logic (labelled functional evidence
 only); PostgreSQL FORCE RLS and concurrency evidence live in
@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -21,17 +22,21 @@ from platform_core.authorization.bootstrap import (
 )
 from platform_core.authorization.conversion_service import (
     ConversionError,
+    activate_conversion,
     link_grant,
     prepare_conversion,
+    repropose_governance,
     snapshot_sha256,
 )
 from platform_core.authorization.delegation_service import (
-    _activation_blocker,
-    _permission_codes,
+    DelegationLifecycleError,
     accept_grant,
     create_grant,
+    fetch_grant_for_user,
     reactivate_grant,
     refresh_grant,
+    revoke_grant,
+    withdraw_grant,
 )
 from platform_core.authorization.legacy_inventory import classify_one_legacy_delegation
 from platform_core.authorization.models import (
@@ -420,18 +425,37 @@ def test_link_rejects_subset_mismatch(s1):
     assert "permission_codes" in exc.value.message
 
 
-def test_link_rejects_already_active_grant(s1):
+def test_link_existing_identical_active_grant_completes_atomically(s1):
     legacy = s1["legacy"](s1["std_assignment"])
     conv = prepare(s1, legacy)
     grant, _ = create_pending_grant(s1, s1["std_assignment"], STD_CODES)
     accept_grant(tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id)
     grant.refresh_from_db()
     assert grant.status == DelegationGrant.Status.ACTIVE
-    with pytest.raises(ConversionError) as exc:
-        link_grant(
-            actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv["id"], grant_id=grant.id
-        )
-    assert exc.value.code == "manual_disposition_required"
+    activation_audits_before = AuditEvent.objects.filter(
+        action="authorization.delegation_grant.activated",
+        target_id=str(grant.id),
+    ).count()
+    result = link_grant(
+        actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv["id"], grant_id=grant.id
+    )
+    assert result["status"] == DelegationConversion.Status.COMPLETED
+    assert result["completion_kind"] == "link_existing_active"
+    assert result["completed_at"] is not None
+    assert result["legacy_revoked_by_id"] == str(s1["operator"].id)
+    assert result["legacy_revoked_at"] == result["completed_at"]
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    assert legacy.status == Delegation.Status.REVOKED
+    assert AuditEvent.objects.filter(
+        action="authorization.delegation_grant.activated",
+        target_id=str(grant.id),
+    ).count() == activation_audits_before
+    conv = DelegationConversion.objects.get(id=conv["id"])
+    conv.status = DelegationConversion.Status.LINKED
+    with pytest.raises(ValidationError, match="immutable"):
+        conv.save()
 
 
 def test_link_sensitive_pending_governance(s1):
@@ -488,15 +512,17 @@ def test_hold_blocks_accept_service_path(s1):
     legacy, grant = _linked_std(s1)
     accept_grant(tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id)
     grant.refresh_from_db()
-    assert grant.status == DelegationGrant.Status.PENDING
-    assert grant.accepted_at is not None  # acceptance recorded, activation held
-    assert _activation_blocker(grant, _permission_codes(grant), timezone.now()) == (
-        "awaiting_conversion_activation"
-    )
-    # Even with legacy authority removed, held grant grants nothing.
-    Delegation.objects.filter(id=legacy.id).update(status=Delegation.Status.REVOKED)
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    assert grant.accepted_at is not None
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    assert conversion.status == DelegationConversion.Status.COMPLETED
+    assert conversion.completion_kind == "activation"
+    assert conversion.completed_at is not None
+    legacy.refresh_from_db()
+    assert legacy.status == Delegation.Status.REVOKED
+    assert legacy.revoked_at is not None
     refreshed = refresh_grant(grant)
-    assert refreshed.status == DelegationGrant.Status.PENDING
+    assert refreshed.status == DelegationGrant.Status.ACTIVE
 
 
 def test_hold_blocks_accept_api_path(s1, client):
@@ -504,7 +530,11 @@ def test_hold_blocks_accept_api_path(s1, client):
     response = post(client, s1["recipient"], f"{BASE}/{grant.id}/accept", org=s1["org"])
     assert response.status_code == 200, response.content
     grant.refresh_from_db()
-    assert grant.status == DelegationGrant.Status.PENDING
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    assert conversion.status == DelegationConversion.Status.COMPLETED
+    legacy.refresh_from_db()
+    assert legacy.status == Delegation.Status.REVOKED
 
 
 def test_hold_blocks_governance_approval_path(s1, client):
@@ -522,7 +552,12 @@ def test_hold_blocks_governance_approval_path(s1, client):
     assert approved.status_code == 200, approved.content
     grant.refresh_from_db()
     assert grant.governance_approved_at is not None
-    assert grant.status == DelegationGrant.Status.PENDING
+    assert grant.status == DelegationGrant.Status.ACTIVE
+    conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    assert conversion.status == DelegationConversion.Status.COMPLETED
+    assert conversion.completion_kind == "activation"
+    legacy.refresh_from_db()
+    assert legacy.status == Delegation.Status.REVOKED
 
 
 def test_hold_blocks_direct_reactivate_path(s1):
@@ -618,3 +653,416 @@ def test_link_org_bound_grant_with_explicit_context(s1):
     )
     assert linked["status"] == DelegationConversion.Status.LINKED
     assert linked["organization_id"] == str(s1["org"].id)
+
+
+# --- S2 atomic lifecycle -----------------------------------------------------
+
+
+def test_recipient_withdrawal_closes_conversion_but_preserves_legacy(s1):
+    legacy, grant = _linked_std(s1)
+    result = withdraw_grant(
+        tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id,
+        reason="Recipient declines the replacement.",
+    )
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert result["status"] == DelegationGrant.Status.WITHDRAWN
+    assert grant.status == DelegationGrant.Status.WITHDRAWN
+    assert grant.withdrawn_at is not None
+    assert grant.withdrawn_by_id == s1["recipient"].id
+    assert conv.status == DelegationConversion.Status.CLOSED
+    assert conv.closed_at is not None
+    assert conv.legacy_revoked_by_id is None
+    assert conv.legacy_revoked_at is None
+    assert result["withdrawn_by_id"] == str(s1["recipient"].id)
+    assert result["withdrawn_at"] is not None
+    assert legacy.status == Delegation.Status.ACTIVE
+    assert legacy.revoked_at is None
+
+
+def test_admin_revocation_closes_conversion_and_revokes_legacy(s1):
+    legacy, grant = _linked_std(s1)
+    revoke_grant(
+        tenant=s1["tenant"], actor=s1["operator"], grant_id=grant.id,
+        reason="Security administrator revocation.",
+    )
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert grant.status == DelegationGrant.Status.REVOKED
+    assert conv.status == DelegationConversion.Status.CLOSED
+    assert conv.legacy_revoked_by_id == s1["operator"].id
+    assert conv.legacy_revoked_at == conv.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+    assert legacy.revoked_by_id == s1["operator"].id
+    assert legacy.revoked_at is not None
+    assert conv.legacy_revoked_by_id == s1["operator"].id
+    assert conv.legacy_revoked_at == conv.closed_at
+
+
+def test_tier2_rejection_closes_linked_sensitive_conversion(s1, client):
+    legacy = s1["legacy"](s1["sens_assignment"])
+    prepared = prepare(s1, legacy)
+    grant, change = create_pending_grant(
+        s1, s1["sens_assignment"], ["authorization.role.manage"]
+    )
+    link_grant(
+        actor=s1["operator"], tenant=s1["tenant"],
+        conversion_id=prepared["id"], grant_id=grant.id,
+    )
+    rejected = post(
+        client, s1["operator"], f"{GOV}/{change.id}/reject", org=s1["org"]
+    )
+    assert rejected.status_code == 200, rejected.content
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert grant.status == DelegationGrant.Status.REVOKED
+    assert conv.status == DelegationConversion.Status.CLOSED
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+def test_governance_cancellation_keeps_linked_grant_blocked_and_legacy_active(s1, client):
+    legacy = s1["legacy"](s1["sens_assignment"])
+    prepared = prepare(s1, legacy)
+    grant, change = create_pending_grant(
+        s1, s1["sens_assignment"], ["authorization.role.manage"]
+    )
+    link_grant(
+        actor=s1["operator"], tenant=s1["tenant"],
+        conversion_id=prepared["id"], grant_id=grant.id,
+    )
+    cancelled = post(
+        client, s1["delegator"], f"{GOV}/{change.id}/cancel", org=s1["org"]
+    )
+    assert cancelled.status_code == 200, cancelled.content
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert conv.status == DelegationConversion.Status.LINKED
+    assert conv.legacy_revoked_by_id is None
+    assert conv.legacy_revoked_at is None
+    assert legacy.status == Delegation.Status.ACTIVE
+
+
+def test_cancelled_governance_can_be_reproposed_only_by_delegator(s1, client):
+    legacy = s1["legacy"](s1["sens_assignment"])
+    prepared = prepare(s1, legacy)
+    grant, change = create_pending_grant(
+        s1, s1["sens_assignment"], ["authorization.role.manage"]
+    )
+    link_grant(
+        actor=s1["operator"], tenant=s1["tenant"],
+        conversion_id=prepared["id"], grant_id=grant.id,
+    )
+    cancelled = post(
+        client, s1["delegator"], f"{GOV}/{change.id}/cancel", org=s1["org"]
+    )
+    assert cancelled.status_code == 200, cancelled.content
+    with pytest.raises(ConversionError) as exc:
+        repropose_governance(
+            actor=s1["operator"], tenant=s1["tenant"], grant_id=grant.id
+        )
+    assert exc.value.code == "forbidden"
+    result = repropose_governance(
+        actor=s1["delegator"], tenant=s1["tenant"], grant_id=grant.id
+    )
+    grant.refresh_from_db()
+    assert result["governance_change_id"] != str(change.id)
+    assert grant.governance_change.status == GovernanceChange.Status.PENDING
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert DelegationConversion.objects.get(resulting_grant=grant).status == (
+        DelegationConversion.Status.LINKED
+    )
+    legacy.refresh_from_db()
+    assert legacy.status == Delegation.Status.ACTIVE
+
+
+def test_linked_grant_expiry_is_not_mutated_by_read_refresh(s1):
+    legacy, grant = _linked_std(s1)
+    # Rebuild a pending linked grant with no recipient acceptance so it
+    # cannot auto-complete before the expiry boundary is exercised.
+    grant.status = DelegationGrant.Status.PENDING
+    grant.accepted_by = None
+    grant.accepted_at = None
+    grant.expires_at = timezone.now() - timedelta(minutes=1)
+    grant.save(update_fields=["status", "accepted_by", "accepted_at", "expires_at"])
+    refreshed = refresh_grant(grant)
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert refreshed.status == DelegationGrant.Status.PENDING
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert conv.status == DelegationConversion.Status.LINKED
+    assert legacy.status == Delegation.Status.ACTIVE
+    # Explicit operator recovery closes an expired linked conversion;
+    # the read refresh above must not have done so.
+    activated = activate_conversion(
+        actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv.id
+    )
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv.refresh_from_db()
+    assert activated["status"] == DelegationConversion.Status.CLOSED
+    assert grant.status == DelegationGrant.Status.EXPIRED
+    assert conv.status == DelegationConversion.Status.CLOSED
+    assert conv.legacy_revoked_by_id == s1["operator"].id
+    assert conv.legacy_revoked_at == conv.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+def test_governance_application_after_linked_expiry_closes_and_marks_apply_failed(
+    s1, client, monkeypatch
+):
+    legacy = s1["legacy"](s1["sens_assignment"])
+    prepared = prepare(s1, legacy)
+    grant, change = create_pending_grant(
+        s1, s1["sens_assignment"], ["authorization.role.manage"]
+    )
+    link_grant(
+        actor=s1["operator"], tenant=s1["tenant"],
+        conversion_id=prepared["id"], grant_id=grant.id,
+    )
+    # Acceptance is recorded but the linked conversion remains blocked on
+    # Tier-2 approval. The original window then expires.
+    accepted = post(client, s1["recipient"], f"{BASE}/{grant.id}/accept", org=s1["org"])
+    assert accepted.status_code == 200, accepted.content
+    future_now = grant.expires_at + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: future_now)
+    approved = post(client, s1["operator"], f"{GOV}/{change.id}/approve", org=s1["org"])
+    assert approved.status_code == 409, approved.content
+    change.refresh_from_db()
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    assert change.status == GovernanceChange.Status.APPLY_FAILED
+    assert "expired" in change.failure_reason
+    assert grant.status == DelegationGrant.Status.EXPIRED
+    assert conv.status == DelegationConversion.Status.CLOSED
+    assert conv.legacy_revoked_by_id == s1["operator"].id
+    assert conv.legacy_revoked_at == conv.closed_at
+    assert legacy.status == Delegation.Status.REVOKED
+
+
+def test_read_refresh_and_detail_fetch_never_activate_unlinked_grant(s1):
+    grant, _change = create_pending_grant(s1, s1["std_assignment"], STD_CODES)
+    accepted_at = timezone.now() - timedelta(minutes=1)
+    DelegationGrant.objects.filter(id=grant.id).update(
+        accepted_by=s1["recipient"], accepted_at=accepted_at
+    )
+    grant.refresh_from_db()
+    initial_version = grant.version
+
+    refreshed = refresh_grant(grant, actor=s1["recipient"])
+    fetched = fetch_grant_for_user(
+        tenant=s1["tenant"], user=s1["recipient"], grant_id=grant.id
+    )
+    grant.refresh_from_db()
+    assert refreshed.status == DelegationGrant.Status.PENDING
+    assert fetched.status == DelegationGrant.Status.PENDING
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert grant.version == initial_version
+    assert not AuditEvent.objects.filter(
+        action="authorization.delegation_grant.activated",
+        target_id=str(grant.id),
+    ).exists()
+
+    # An explicit lifecycle action, not a read, performs activation.
+    accept_grant(
+        tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id
+    )
+    grant.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.ACTIVE
+
+
+def test_read_refresh_does_not_expire_unlinked_grant_but_explicit_action_does(s1):
+    grant, _change = create_pending_grant(s1, s1["std_assignment"], STD_CODES)
+    DelegationGrant.objects.filter(id=grant.id).update(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
+    grant.refresh_from_db()
+    refreshed = refresh_grant(grant)
+    fetched = fetch_grant_for_user(
+        tenant=s1["tenant"], user=s1["recipient"], grant_id=grant.id
+    )
+    grant.refresh_from_db()
+    assert refreshed.status == DelegationGrant.Status.PENDING
+    assert fetched.status == DelegationGrant.Status.PENDING
+    assert grant.status == DelegationGrant.Status.PENDING
+
+    with pytest.raises(DelegationLifecycleError) as exc:
+        revoke_grant(
+            tenant=s1["tenant"], actor=s1["operator"],
+            grant_id=grant.id, reason="explicit expiry check",
+        )
+    assert exc.value.code == "expired"
+    grant.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.EXPIRED
+
+
+def test_identical_activation_blocker_is_deduplicated(s1):
+    from platform_core.events.models import OutboxEvent
+
+    _legacy, grant = _linked_std(s1)
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    version_before = conv.version
+    audit_before = AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.activation_blocked",
+        target_id=str(conv.id),
+    ).count()
+    outbox_before = OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.activation_blocked",
+        aggregate_id=str(conv.id),
+    ).count()
+
+    activate_conversion(
+        actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv.id
+    )
+    conv.refresh_from_db()
+    assert conv.last_activation_blocker == "awaiting_acceptance"
+    first_version = conv.version
+    assert first_version == version_before + 1
+    first_audit = AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.activation_blocked",
+        target_id=str(conv.id),
+    ).count()
+    first_outbox = OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.activation_blocked",
+        aggregate_id=str(conv.id),
+    ).count()
+    assert first_audit == audit_before + 1
+    assert first_outbox == outbox_before + 1
+
+    activate_conversion(
+        actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv.id
+    )
+    conv.refresh_from_db()
+    assert conv.version == first_version
+    assert AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.activation_blocked",
+        target_id=str(conv.id),
+    ).count() == first_audit
+    assert OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.activation_blocked",
+        aggregate_id=str(conv.id),
+    ).count() == first_outbox
+
+
+def test_activation_fingerprint_drift_persists_blocker_without_refingerprinting(s1):
+    legacy, grant = _linked_std(s1)
+    conv = DelegationConversion.objects.get(resulting_grant=grant)
+    prepared_fingerprint = conv.fingerprint
+    Delegation.objects.filter(id=legacy.id).update(
+        effective_to=legacy.effective_to - timedelta(hours=1)
+    )
+    from platform_core.authorization.legacy_inventory import classify_one_legacy_delegation
+
+    observed = classify_one_legacy_delegation(
+        tenant_id=s1["tenant"].id, legacy_id=legacy.id
+    )["fingerprint"]
+    assert observed != prepared_fingerprint
+
+    accept_grant(
+        tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id
+    )
+    grant.refresh_from_db()
+    legacy.refresh_from_db()
+    conv.refresh_from_db()
+    assert grant.status == DelegationGrant.Status.PENDING
+    assert grant.accepted_at is not None
+    assert legacy.status == Delegation.Status.ACTIVE
+    assert conv.status == DelegationConversion.Status.LINKED
+    assert conv.fingerprint == prepared_fingerprint
+    assert conv.last_activation_blocker == "fingerprint_drift"
+    assert conv.last_blocked_fingerprint == observed
+    from platform_core.events.models import OutboxEvent
+
+    blocked_audits = AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.activation_blocked",
+        target_id=str(conv.id),
+    ).count()
+    blocked_outbox = OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.activation_blocked",
+        aggregate_id=str(conv.id),
+    ).count()
+    blocked_version = conv.version
+    assert blocked_audits == 1
+    assert blocked_outbox == 1
+
+    activate_conversion(
+        actor=s1["operator"], tenant=s1["tenant"], conversion_id=conv.id
+    )
+    conv.refresh_from_db()
+    assert conv.version == blocked_version
+    assert AuditEvent.objects.filter(
+        action="authorization.delegation_conversion.activation_blocked",
+        target_id=str(conv.id),
+    ).count() == blocked_audits
+    assert OutboxEvent.objects.filter(
+        event_type="authorization.delegation_conversion.activation_blocked",
+        aggregate_id=str(conv.id),
+    ).count() == blocked_outbox
+
+
+def test_reprepare_after_closed_conversion_drift_requires_independent_attestation(s1):
+    legacy, grant = _linked_std(s1)
+    old_conversion = DelegationConversion.objects.get(resulting_grant=grant)
+    old_fingerprint = old_conversion.fingerprint
+    withdraw_grant(
+        tenant=s1["tenant"], actor=s1["recipient"], grant_id=grant.id,
+        reason="Close this replacement attempt before a fresh inventory.",
+    )
+    old_conversion.refresh_from_db()
+    legacy.refresh_from_db()
+    assert old_conversion.status == DelegationConversion.Status.CLOSED
+    assert legacy.status == Delegation.Status.ACTIVE
+
+    Delegation.objects.filter(id=legacy.id).update(
+        effective_to=legacy.effective_to - timedelta(hours=1)
+    )
+    from platform_core.authorization.legacy_inventory import classify_one_legacy_delegation
+
+    record = classify_one_legacy_delegation(
+        tenant_id=s1["tenant"].id, legacy_id=legacy.id
+    )
+    assert record["fingerprint"] != old_fingerprint
+    with pytest.raises(ConversionError) as exc:
+        prepare(s1, legacy)
+    assert exc.value.code == "attestation_required"
+
+    attested_at = timezone.now()
+    result = prepare_conversion(
+        actor=s1["operator"],
+        tenant=s1["tenant"],
+        legacy_delegation_id=legacy.id,
+        expected_fingerprint=record["fingerprint"],
+        reprep_attestation_by=s1["attestor"],
+        reprep_attested_at=attested_at,
+        reprep_snapshot_sha256=snapshot_sha256(record["fingerprint_payload"]),
+    )
+    new_conversion = DelegationConversion.objects.get(id=result["id"])
+    old_conversion.refresh_from_db()
+    assert new_conversion.id != old_conversion.id
+    assert new_conversion.status == DelegationConversion.Status.PREPARED
+    assert new_conversion.fingerprint == record["fingerprint"]
+    assert new_conversion.reprep_attestation_by_id == s1["attestor"].id
+    assert new_conversion.reprep_attested_at == attested_at
+    assert old_conversion.status == DelegationConversion.Status.CLOSED
+    assert old_conversion.fingerprint == old_fingerprint
+    audit = AuditEvent.objects.get(
+        action="authorization.delegation_conversion.prepare",
+        target_id=str(new_conversion.id),
+    )
+    assert audit.after["fingerprint"] == record["fingerprint"]
+    assert audit.after["reprep_attestation_by_id"] == str(s1["attestor"].id)
+    from platform_core.events.models import OutboxEvent
+
+    outbox = OutboxEvent.objects.get(
+        event_type="authorization.delegation_conversion.prepared",
+        aggregate_type="delegation_conversion",
+        aggregate_id=str(new_conversion.id),
+    )
+    assert outbox.payload["prior_fingerprint"] == old_fingerprint
+    assert outbox.payload["prior_conversion_id"] == str(old_conversion.id)

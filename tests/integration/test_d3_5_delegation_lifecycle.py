@@ -509,7 +509,7 @@ def test_recipient_withdraw_is_distinct_and_recipient_cannot_admin_revoke(d35, c
         {"reason": "Cannot cover"}, org=d35["org"],
     )
     assert withdrawn.status_code == 200, withdrawn.content
-    assert withdrawn.json()["status"] == "revoked"
+    assert withdrawn.json()["status"] == "withdrawn"
     assert evaluate_recipient(d35).allowed is False
     assert AuditEvent.objects.filter(
         tenant=d35["tenant"], action="authorization.delegation_grant.withdrawn"

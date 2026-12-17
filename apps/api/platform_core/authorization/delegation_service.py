@@ -1,10 +1,11 @@
-"""DelegationGrant lifecycle service (D3.5, ADR-030).
+"""DelegationGrant lifecycle service (D3.5/D3.6b S2, ADR-030).
 
 Single shared service layer for every DelegationGrant transition:
 create, recipient acceptance, Tier-2 governance approval application,
-suspension, reactivation, recipient withdrawal, revocation and lazy
-expiry/activation. Every transition locks the grant row, re-checks the
-expected version and legal state, bumps ``version`` and writes audit +
+suspension, reactivation, recipient withdrawal, revocation and explicit
+expiry/activation. Reads/refreshes are side-effect free. Every transition
+locks the grant row, re-checks the expected version and legal state, then bumps
+``version`` and writes audit +
 outbox atomically. Clients never set lifecycle fields directly.
 
 Activation rule (ADR-030 adopted decisions 5-7): a grant becomes
@@ -152,6 +153,8 @@ def serialize_grant(grant) -> dict:
         "suspended_at": grant.suspended_at.isoformat() if grant.suspended_at else None,
         "revoked_by_id": str(grant.revoked_by_id) if grant.revoked_by_id else None,
         "revoked_at": grant.revoked_at.isoformat() if grant.revoked_at else None,
+        "withdrawn_by_id": str(grant.withdrawn_by_id) if grant.withdrawn_by_id else None,
+        "withdrawn_at": grant.withdrawn_at.isoformat() if grant.withdrawn_at else None,
         "status_reason": grant.status_reason,
         "effective_from": grant.effective_from.isoformat() if grant.effective_from else None,
         "expires_at": grant.expires_at.isoformat() if grant.expires_at else None,
@@ -222,7 +225,7 @@ def _locked(grant_id, tenant):
 
 
 def fetch_grant_for_user(*, tenant, user, grant_id, correlation_id=""):
-    """Visible-or-None lookup, lazily expiring/activating the row."""
+    """Visible-or-None lookup; read path is side-effect free."""
     grant = (
         DelegationGrant.objects.filter(id=grant_id, tenant=tenant)
         .select_related("delegator", "recipient", "scope", "scope__unit", "governance_change")
@@ -292,21 +295,17 @@ def _source_still_valid(grant, now) -> bool:
     return True
 
 
-def _activation_blocker(grant, codes, now) -> str | None:
+def _activation_blocker(grant, codes, now, *, allow_conversion=False) -> str | None:
     """None when the grant may activate right now, else a short reason."""
     if grant.status != DelegationGrant.Status.PENDING:
         return "not_pending"
-    # D3.6b S1 safety hold: a grant linked to a conversion provenance row
-    # must never activate through the plain D3.5 paths while the legacy
-    # whole-bundle delegation is still active (that would grant the
-    # union of both authorities). Atomic activation + legacy revocation
-    # is a later slice (S2); until then linked grants stay pending.
-    # This query is the single choke point: every activation path
-    # (`_maybe_activate_locked` callers and the direct `reactivate`
-    # transition) consults `_activation_blocker` first.
+    # D3.6b S2: a linked grant can only activate through the atomic
+    # conversion path, which also revokes legacy authority under the
+    # grant -> conversion -> legacy lock order. Plain D3.5 activation
+    # remains blocked while a conversion is linked.
     from platform_core.authorization.models import DelegationConversion
 
-    if DelegationConversion.objects.filter(
+    if not allow_conversion and DelegationConversion.objects.filter(
         resulting_grant_id=grant.id, status=DelegationConversion.Status.LINKED
     ).exists():
         return "awaiting_conversion_activation"
@@ -329,6 +328,14 @@ def _activation_blocker(grant, codes, now) -> str | None:
 
 
 def _expire_locked(grant, actor, correlation_id="") -> bool:
+    # S2: linked conversions are closed only by an explicit operator/action
+    # path so grant, provenance and legacy authority cannot diverge on reads.
+    from platform_core.authorization.models import DelegationConversion
+
+    if DelegationConversion.objects.filter(
+        resulting_grant_id=grant.id, status=DelegationConversion.Status.LINKED
+    ).exists():
+        return False
     now = timezone.now()
     if grant.status not in (
         DelegationGrant.Status.PENDING,
@@ -368,18 +375,23 @@ def _maybe_activate_locked(grant, actor, correlation_id="") -> bool:
     return True
 
 
+def _maybe_activate_conversion_locked(grant, actor, correlation_id=""):
+    from platform_core.authorization.conversion_service import activate_conversion_locked
+
+    return activate_conversion_locked(
+        grant=grant, actor=actor, correlation_id=correlation_id
+    )
+
+
 def refresh_grant(grant, actor=None, correlation_id=""):
-    """Lazy lifecycle upkeep for reads: expire, then activate if ripe."""
-    with transaction.atomic():
-        locked = _locked(grant.id, grant.tenant)
-        if locked is None:
-            return grant
-        changed = _expire_locked(locked, actor, correlation_id)
-        if not changed:
-            changed = _maybe_activate_locked(locked, actor, correlation_id)
-        if changed:
-            return _reload(locked)
-        return _reload(grant)
+    """Read-only refresh.
+
+    ADR-030 D3.6b S2 prohibits reads/refresh from activating, expiring,
+    revoking or closing grants/conversions. Mutations occur only through
+    explicit lifecycle actions; scheduler-driven mutation is deferred to a
+    separately approved slice.
+    """
+    return _reload(grant)
 
 
 def _check_expected(grant, expected_version):
@@ -436,6 +448,7 @@ def _transition(grant_id, tenant, actor, expected_version, verb, reason="", corr
                 # Idempotent: acceptance already recorded; activation is
                 # (re)evaluated but no duplicate audit/version churn.
                 _maybe_activate_locked(grant, actor, correlation_id)
+                _maybe_activate_conversion_locked(grant, actor, correlation_id)
                 return serialize_grant(_reload(grant))
             grant.accepted_by = actor
             grant.accepted_at = now
@@ -447,6 +460,7 @@ def _transition(grant_id, tenant, actor, expected_version, verb, reason="", corr
                 correlation_id,
             )
             _maybe_activate_locked(grant, actor, correlation_id)
+            _maybe_activate_conversion_locked(grant, actor, correlation_id)
             return serialize_grant(_reload(grant))
         if verb == "withdraw":
             if str(grant.recipient_id) != str(actor.id):
@@ -461,11 +475,33 @@ def _transition(grant_id, tenant, actor, expected_version, verb, reason="", corr
                     f"Grant in state '{grant.status}' cannot be withdrawn.",
                     409,
                 )
-            return _revoke_locked(
-                grant, actor, reason or "Withdrawn by recipient.", before,
-                "authorization.delegation_grant.withdrawn",
-                "authorization.delegation_grant.withdrawn", correlation_id,
+            from platform_core.authorization.conversion_service import close_conversion_locked
+
+            linked = close_conversion_locked(
+                grant=grant,
+                actor=actor,
+                reason=reason or "Withdrawn by recipient.",
+                grant_status=DelegationGrant.Status.WITHDRAWN,
+                revoke_legacy=False,
+                correlation_id=correlation_id,
             )
+            if linked is not None:
+                return serialize_grant(_reload(grant))
+            grant.status = DelegationGrant.Status.WITHDRAWN
+            grant.withdrawn_by = actor
+            grant.withdrawn_at = now
+            grant.status_reason = reason or "Withdrawn by recipient."
+            grant.version += 1
+            grant.save(update_fields=[
+                "status", "withdrawn_by", "withdrawn_at",
+                "status_reason", "version", "updated_at",
+            ])
+            _audit(
+                grant, actor, "authorization.delegation_grant.withdrawn", before,
+                serialize_grant(grant), "authorization.delegation_grant.withdrawn",
+                correlation_id,
+            )
+            return serialize_grant(_reload(grant))
         # Administrative actions (suspend / reactivate / revoke) are gated
         # by the direct-only delegation.manage permission at the API layer.
         if verb == "suspend":
@@ -528,6 +564,18 @@ def _transition(grant_id, tenant, actor, expected_version, verb, reason="", corr
                     f"Grant in state '{grant.status}' cannot be revoked.",
                     409,
                 )
+            from platform_core.authorization.conversion_service import close_conversion_locked
+
+            linked = close_conversion_locked(
+                grant=grant,
+                actor=actor,
+                reason=reason or "Administratively revoked.",
+                grant_status=DelegationGrant.Status.REVOKED,
+                revoke_legacy=True,
+                correlation_id=correlation_id,
+            )
+            if linked is not None:
+                return serialize_grant(_reload(grant))
             return _revoke_locked(
                 grant, actor, reason, before,
                 "authorization.delegation_grant.revoked",
@@ -882,7 +930,8 @@ def apply_governance_approval(change: GovernanceChange, actor) -> dict:
     ``governance.apply_change`` inside its transaction). Locks the grant,
     verifies the material snapshot still matches (acceptance after the
     proposal is legitimate and does not change material fields), records
-    the approval, then activates only if acceptance also holds."""
+    the approval, then activates only if acceptance also holds. Linked
+    conversions use the S2 atomic conversion activation path."""
     after = change.after or {}
     grant_id = after.get("grant_id") or change.target_id
     grant = _locked(grant_id, change.tenant)
@@ -947,4 +996,26 @@ def apply_governance_approval(change: GovernanceChange, actor) -> dict:
         serialize_grant(grant), "authorization.delegation_grant.approved",
     )
     _maybe_activate_locked(grant, actor)
+    _maybe_activate_conversion_locked(grant, actor)
+    # An expired linked conversion is closed atomically by the explicit
+    # governance-application path; the GovernanceChange must not be
+    # reported as successfully APPLIED in that case.
+    from platform_core.authorization.models import DelegationConversion
+
+    conversion = DelegationConversion.objects.filter(
+        resulting_grant_id=grant.id
+    ).first()
+    if (
+        grant.status == DelegationGrant.Status.EXPIRED
+        and conversion is not None
+        and conversion.status == DelegationConversion.Status.CLOSED
+    ):
+        change.status = GovernanceChange.Status.APPLY_FAILED
+        change.failure_reason = (
+            "expired: preserved delegation window expired before conversion activation"
+        )
+        change.version += 1
+        change.save(
+            update_fields=["status", "failure_reason", "version", "updated_at"]
+        )
     return serialize_grant(_reload(grant))

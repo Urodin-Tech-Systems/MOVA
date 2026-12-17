@@ -1,21 +1,10 @@
 # MOVA Project Status
 
-**Stage:** Phase 1, Increment 1.2-D3 (DelegationGrant lifecycle)
-implemented and merged through D3.6a.1 (D3.5 via PR #23 `d2d831a`;
-D3.6a via PR #24 `5da398b`; D3.6a.1 via PR #25 `50642ee`); Internal
-Validation v0.1 merged via PR #26 (`12b2ff4`) and docs QA closeout via
-PR #27 (`91ee2fa`). D3.6b S0 decision record (R1–R11 in ADR-030) merged
-via PR #28 (`e47ac00`). D3.6b S1 (conversion provenance, preparation &
-linkage) is implemented on branch
-`feat/1.2-d3.6b-s1-conversion-provenance` — implementer verification and
-independent FCC QA (round 2) PASS; not committed, merged or
-deployed/released. S2–S6 not started. Production prerequisites (named
-operator, separate approver, alert owner, email-provider ownership,
-scheduler/heartbeat monitoring, PITR verification, missed-heartbeat
-drill) remain TBD blockers. Earlier: D2 merged via PR #18 (`b9de5af`);
-D1 merged via PR #17 (`ea3dd7e`); Slice C merged via PR #13 (`0708b1b`);
-Architecture v2.1 consolidation merged (`e694592`)
-**Last updated:** 2026-12-16
+**Stage:** Phase 1, Increment 1.2-D3.6b S2 - implementation complete locally and approved for scoped PR preparation after independent review (2026-12-17). Implementer verification: 249 backend tests passed, 27 skipped; separate disposable-PostgreSQL security run: 14 passed; frontend: 45 passed; lint, typecheck, build, Ruff, Django check, migration-drift and diff checks passed. The independent FCC review did not execute the PostgreSQL or frontend suites itself; those results are implementer evidence. FCC reviewed the code and local test evidence and found no critical/high-severity implementation defect in the S2 scope.
+
+D3.6b S1 merged via PR #29 (implementation 49d23a1, merge efd4c9a). S2 is on `feat/1.2-d3.6b-s2-conversion-activation`, based on main `1a62b77`. S2 is not committed, pushed, opened as a PR, merged, or released. R2, R4, R8 and R9 remain deferred/not verified; S3-S6 remain unstarted. Production prerequisites (named operator, separate approver, alert owner, email-provider ownership, scheduler/heartbeat monitoring, PITR verification, missed-heartbeat drill) remain TBD blockers. Earlier: D2 merged via PR #18; D1 via PR #17; Slice C via PR #13; Architecture v2.1 consolidation merged.
+
+**Last updated:** 2026-12-17
 **Authority:** `docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline)
 
 ## Status legend
@@ -207,13 +196,13 @@ Architecture v2.1 consolidation merged (`e694592`)
 
 ## Planned
 
-- **Next implementation: Increment 1.2-D2 - Unit scopes + role administration**
-  (generalised `AccessScope` unit kinds, per-permission inheritance,
-  `sensitive_boundary`, role editor/effective-access preview; ADR-029/034).
-  D1 above must merge first.
-- Phase 1 platform-core increments after D2: D3
-  approval authority + ADR-030 safe delegation (no delegation API before it),
-  D4 workflow definitions, module entitlement/activation, audit viewer,
+- **Next action: owner review of the exact staged S2 change set.** Commit/push/PR
+  require explicit owner approval; protected CI must pass before merge, and
+  merge requires separate explicit owner approval. Deferred R2/R4/R8/R9 work
+  must be planned as later D3.6b slices; no S3 implementation is included here.
+
+- Phase 1 platform-core increments after D3.6b S2 QA closeout: remaining
+  D3.6b slices, D4 workflow definitions, module entitlement/activation, audit viewer,
   documents, forms, notifications.
 - Business modules per Architecture v2.1 / MODULE-CATALOGUE.md - all planned,
   none implemented: Projects & Grants, Procurement, Inventory, Finance,
@@ -235,12 +224,34 @@ blocker; WSL remains a supporting environment only.
 
 ## Next approved action
 
-Merge Increment 1.2-D2 (this change) through the normal protected pull
-request once required CI checks pass; then synchronize local `main`.
-Next approved action after that: **Increment 1.2-D3 - Approval authority +
-safe delegation** under a separate BUILD task.
+S2 has passed scoped code review and is approved for PR preparation, not for
+full ADR-030 completion or production use. The next release steps are:
+(1) owner review of the exact staged change set, (2) explicit owner approval
+to commit and push/open the PR, (3) green protected CI including real
+PostgreSQL RLS/concurrency and frontend jobs, and (4) explicit owner approval
+to merge. No commit, push, PR, merge or deployment has been performed for S2.
 
-## Increment 1.2-D2 — implemented and verified locally (merge pending)
+## D3.6b requirement tracking after S2 review
+
+| Requirement | Status | Tracking note |
+|---|---|---|
+| R1 | PASS | Delegator-created grant evidence retained. |
+| R2 | DEFERRED / NOT VERIFIED | Deadline closure when activation remains blocked is not implemented in S2. |
+| R3 | PASS | Tier-2 rejection closes conversion and revokes pending grant + legacy authority atomically. |
+| R4 | DEFERRED / NOT VERIFIED | 30-day disposition tracking is not implemented in S2. |
+| R5 | PASS | Future-effective legacy windows are preserved; no premature conversion. |
+| R6 | PASS | Exact legacy effective window is preserved. |
+| R7 | PASS | Identical ACTIVE grant is linked and completed without duplicate grant or fabricated activation audit. |
+| R8 | DEFERRED / NOT VERIFIED | Confirmed notification dispatch as the clock-start event is not implemented in S2. |
+| R9 | DEFERRED / NOT VERIFIED | UTC 720-hour deadline and half-open boundary are policy-only; no executable deadline implementation/tests in S2. |
+| R10 | PASS (scoped) | Implemented no-extension rule; deadline lifecycle remains deferred. |
+| R11 | PASS | Fingerprint drift blocks activation; re-preparation requires distinct approver attestation and preserves history. |
+
+Do not use S2 as evidence that R2/R4/R8/R9 are operational. No production
+conversion, notification dispatch, deadline sweep, scheduler activation or
+deadline-driven revocation is authorized by this closeout.
+
+## Increment 1.2-D2 — merged (PR #18) and verified
 
 - D2.1 unit-scope `AccessScope` kind: exactly-one-target DB constraint,
   tenant/org/unit consistency, unique unit scope, idempotent
@@ -304,14 +315,87 @@ safe delegation** under a separate BUILD task.
 
 ## Increment 1.2-D3.6b S0 - decision record (2026-12-15)
 
-- **Recorded (documentation only):** product-owner approved D3.6b decisions
-  R1-R11, technical direction, and production prerequisites in ADR-030
-  ("D3.6b S0 decision record"), supplementing the original eight D3.6
-  migration decisions unchanged. No code or schema changes; S1-S6 not
-  authorized.
+- **Recorded:** product-owner approved D3.6b decisions R1-R11, technical
+  direction, and production prerequisites in ADR-030 ("D3.6b S0 decision
+  record"), supplementing the original eight D3.6 migration decisions
+  unchanged. S1 was separately approved and merged via PR #29. S2 was
+  separately approved, independently reviewed for scoped PR preparation,
+  and remains unreleased; R2/R4/R8/R9 are deferred/not verified.
+
 - **Blocked (production prerequisites, TBD):** named operator, separate
   approver, alert owner; email-provider ownership; automated sweep
   scheduling (six-hourly during live cohorts, daily report-only
   otherwise) with persistent run evidence; scheduler-failure and
   heartbeat monitoring with overdue/dead-letter alerting; deliberate
   missed-heartbeat drill. Exact-at-deadline revocation is not guaranteed.
+
+
+## Increment 1.2-D3.6b S2 — implemented locally, verification passed (2026-12-17)
+
+- Restored the tracked delegation_service.py from main after discovering
+  that the local S2 attempt had truncated it to zero bytes. Existing untracked
+  backups, scripts, logs and notification work were preserved.
+- Added conversion completion/closure evidence and terminal states:
+  COMPLETED, CLOSED, completed_by, completed_at, completion_kind,
+  closed_by, closed_at, and blocker evidence. Actor foreign keys use
+  SET_NULL; timestamps remain the durable evidence.
+- Added atomic linked-conversion activation. Recipient acceptance or Tier-2
+  governance approval can complete the conversion, activate the pending grant,
+  and revoke legacy authority in one transaction.
+- Implemented R7 exact-existing-active linkage with
+  completion_kind=link_existing_active; it links and completes without
+  creating a duplicate grant or a fabricated activation audit event.
+- Implemented global recipient WITHDRAWN state. Withdrawal of a linked
+  pending grant closes the conversion but preserves active legacy authority.
+  Administrative revocation and Tier-2 rejection close the linked conversion,
+  revoke the grant, and revoke legacy authority atomically.
+- Governance cancellation preserves the linked/PENDING grant and active
+  legacy authority. repropose_governance and activate_conversion are
+  service recovery primitives only; no conversion API, operator UI, CLI,
+  scheduler or production execution was added. Governance expiry during
+  application settles APPLY_FAILED with conversion closure in the same
+  transaction.
+- Reads/refresh are side-effect free for all grants/conversions: they do not
+  activate, expire, revoke or close records. Explicit lifecycle actions and
+  the internal operator conversion recovery path perform writes. Linked
+  expiry remains unchanged on read and closes only on explicit operator action.
+  Completed conversion rows are immutable at model level and via a PostgreSQL
+  trigger; actor FK SET_NULL preserves timestamp and audit snapshot evidence.
+- R11 now records post-link fingerprint drift as a durable activation blocker
+  without changing the prepared fingerprint. Re-preparation after drift in
+  terminal conversion history requires a distinct approver attestation and
+  retains the previous fingerprint in immutable history/outbox evidence.
+- The API schema exposes withdrawn_by_id/withdrawn_at; global WITHDRAWN is
+  exposed in the existing delegation UI status label and filter. No conversion
+  activation controls were added.
+- Migrations authorization.0014_s2_conversion_activation,
+  authorization.0015_s2_correct_field_names and
+  authorization.0016_actor_fk_set_null_evidence and authorization.0017_conversion_legacy_revocation_evidence are valid and applied to the
+  local development PostgreSQL database only. Migration 0017 adds SET_NULL legacy-revocation actor evidence and updates the completed-row immutability trigger. Migration 0016 relaxes actor/
+  timestamp pair constraints so SET_NULL actor deletion cannot erase durable
+  governance, suspension or revocation timestamps.
+- Initial regression verification: 248 passed, 27 skipped for the complete SQLite
+  test suite; PostgreSQL D3.6b security suite 14 passed (FORCE RLS service
+  activation/read, concurrency, expiry, governance cancel/re-propose/reject/
+  APPLY_FAILED, audit/deletion, deduplication and completed-row trigger);
+  frontend 45 passed, ESLint and TypeScript clean; Ruff clean; Django system
+  check clean; migration drift check clean; OpenAPI 0 errors / 1 warning.
+- A historical D3.3 migration rollback test was corrected to restore the
+  latest migration graph, preventing later tests from running against an
+  intentionally downgraded schema. The D3.5 withdrawal assertion now expects
+  the approved global WITHDRAWN state.
+- Branch: feat/1.2-d3.6b-s2-conversion-activation, based on main
+  1a62b77. Work remains uncommitted and unpushed. No PR, merge, production
+  conversion, notification dispatch, scheduler activation or deployment.
+- **Next:** independent FCC QA and defect closeout. S3–S6 and production
+  prerequisites remain outside this implementation.
+
+
+### Fresh re-verification (2026-12-17)
+
+- Complete SQLite suite: **249 passed, 27 skipped**. Skips are PostgreSQL/validation-environment gated; SQLite is functional evidence only.
+- PostgreSQL D3.6b security suite: **14 passed** using the existing test database with --reuse-db; no drop or recreation.
+- Frontend: **45 tests passed**; lint, TypeScript and production build passed. Ruff, Django system check, migration-drift check and git diff --check passed.
+- OpenAPI: 0 errors, 1 duplicate operation-ID warning on delegation-grant list/detail GET routes.
+- Authorization migration 0017_conversion_legacy_revocation_evidence was pending on the local development PostgreSQL database. Confirmed zero existing conversion rows, applied 0017, and verified migrations 0001-0017 applied with migrate --check clean. No production database was accessed.
+- This was implementer re-verification, **not** independent FCC execution of the PostgreSQL/frontend suites. FCC independently reviewed the code and evidence and approved scoped PR preparation; R2/R4/R8/R9 remain deferred/not verified. No commit, push, PR, merge or deployment was performed.
