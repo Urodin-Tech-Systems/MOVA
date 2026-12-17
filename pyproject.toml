@@ -7,7 +7,7 @@ dependencies = [
     "django>=6.1.4,<6.2",
     "djangorestframework>=3.18.2,<3.19",
     "drf-spectacular>=0.28,<1",
-    "psycopg[binary]>=3.2,<4",
+    "psycopg[binary]>=3.3.10,<4",
     "python-dotenv>=1.0,<2",
 ]
 
@@ -15,8 +15,8 @@ dependencies = [
 dev = [
     "pytest>=9.0.3,<10",
     "pytest-django>=4.9,<5",
-    "pytest-cov>=6,<7",
-    "ruff>=0.8,<1",
+    "pytest-cov>=7.1.0,<8",
+    "ruff>=0.17.7,<1",
 ]
 
 [tool.uv]

@@ -128,6 +128,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck --prefix apps/web
 
+      - name: Test
+        run: npm run test --prefix apps/web
+
       - name: Build
         run: npm run build --prefix apps/web
 
@@ -137,4 +140,5 @@ jobs:
         with:
           name: nextjs-build
           path: apps/web/.next
+          include-hidden-files: true
           retention-days: 7

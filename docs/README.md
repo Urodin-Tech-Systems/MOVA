@@ -19,7 +19,8 @@ A build passing does not prove a feature works. A test passing does not prove se
 
 | Document | Purpose |
 |---|---|
-| [`architecture/MOVA_Enterprise_System_Architecture_v2.0.md`](architecture/MOVA_Enterprise_System_Architecture_v2.0.md) | Authoritative architecture |
+| [`architecture/MOVA_Enterprise_System_Architecture_v2.1.md`](architecture/MOVA_Enterprise_System_Architecture_v2.1.md) | Current authoritative architecture (v2.0 preserved as historical baseline) |
+| [`architecture/MODULE-CATALOGUE.md`](architecture/MODULE-CATALOGUE.md) | Module catalogue, entitlements and activation (ADR-035/036) |
 | [`decisions/ADR-REGISTER.md`](decisions/ADR-REGISTER.md) | Accepted and open architecture decisions |
 | [`implementation/ROADMAP.md`](implementation/ROADMAP.md) | Phase roadmap |
 | [`operations/WINDOWS-DEVELOPMENT.md`](operations/WINDOWS-DEVELOPMENT.md) | Windows-first setup |
