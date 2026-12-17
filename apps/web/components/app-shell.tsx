@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 import AuthBar from "@/components/auth-bar";
@@ -17,8 +17,14 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/", permission: null },
   { label: "Sites", permission: "organization.site.read", planned: true },
-  { label: "Organization", permission: "organization.read", planned: true },
-  { label: "Roles & assignments", permission: "authorization.role.read", planned: true },
+  { label: "Organization", href: "/organization", permission: "organization.read" },
+  {
+    label: "Structure",
+    href: "/organization/structure",
+    permission: "organization.structure.read",
+  },
+  { label: "Roles & assignments", href: "/authorization/roles", permission: "authorization.role.read" },
+  { label: "Delegations", href: "/authorization/delegations", permission: "authorization.delegation.read" },
   { label: "Audit", permission: "audit.read", planned: true },
 ];
 
@@ -31,6 +37,7 @@ const NAV_ITEMS: NavItem[] = [
  */
 export default function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const {
     status,
     session,
@@ -81,8 +88,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 <a
                   key={item.label}
                   href={item.href}
-                  aria-current="page"
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
+                  aria-current={pathname === item.href ? "page" : undefined}
+                  className={
+                    pathname === item.href
+                      ? "rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
+                      : "rounded-md px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  }
                 >
                   {item.label}
                 </a>

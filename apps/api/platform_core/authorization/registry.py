@@ -1,4 +1,5 @@
 """Stable action-code and system-role definitions for Increment 1.1."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,10 +14,30 @@ class PermissionDefinition:
     requires_organization: bool = False
     is_platform: bool = False
     is_sensitive: bool = False
+    inheritance: str | None = None  # Tier-3 classification (ADR-029/034)
+
+    def __post_init__(self) -> None:
+        if self.inheritance is None:
+            object.__setattr__(self, "inheritance", classify_inheritance(self))
 
     @property
     def is_read_only(self) -> bool:
         return self.code.endswith(".read")
+
+
+def classify_inheritance(definition: PermissionDefinition) -> str:
+    """Tier-3 inheritance policy (ADR-029; PO decision 2026-12-14).
+
+    Sensitive -> ``none``; non-sensitive read -> ``read``; other
+    non-sensitive -> ``manage``. ``manage`` permits descendant inheritance
+    for manage-class codes only; it does not grant distinct read codes.
+    Organisation administrators can never edit this classification.
+    """
+    if definition.is_sensitive or definition.is_platform:
+        return "none"
+    if definition.code.endswith(".read"):
+        return "read"
+    return "manage"
 
 
 PERMISSIONS: dict[str, PermissionDefinition] = {
@@ -30,6 +51,13 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             requires_organization=True,
         ),
         PermissionDefinition(
+            "organization.update",
+            "organization",
+            "Update organization profile",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
             "organization.site.read",
             "organization",
             "Read sites",
@@ -39,6 +67,32 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             "organization.site.create",
             "organization",
             "Create sites",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
+            "organization.structure.read",
+            "organization",
+            "Read organizational structure",
+            requires_organization=True,
+        ),
+        PermissionDefinition(
+            "organization.structure.manage",
+            "organization",
+            "Manage organizational structure",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
+        PermissionDefinition(
+            "organization.unit_assignment.read",
+            "organization",
+            "Read unit assignments",
+            requires_organization=True,
+        ),
+        PermissionDefinition(
+            "organization.unit_assignment.manage",
+            "organization",
+            "Manage unit assignments",
             requires_organization=True,
             is_sensitive=True,
         ),
@@ -63,9 +117,7 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
             "Manage role assignments",
             is_sensitive=True,
         ),
-        PermissionDefinition(
-            "authorization.delegation.read", "authorization", "Read delegations"
-        ),
+        PermissionDefinition("authorization.delegation.read", "authorization", "Read delegations"),
         PermissionDefinition(
             "authorization.delegation.manage",
             "authorization",

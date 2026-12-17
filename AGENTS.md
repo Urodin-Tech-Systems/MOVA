@@ -6,7 +6,7 @@ You are working on MOVA (Management & Operations Value Application), a Urodin Te
 
 The authoritative engineering specification is:
 
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.0.md`
+`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (v2.0 preserved as historical baseline; the Markdown v2.1 is the working authority)
 
 Read it before making architectural or implementation decisions. Do not substitute assumptions or generic architecture preferences for approved decisions.
 
@@ -53,6 +53,17 @@ Inspect, research, interpret requirements, identify risks, design sequences and 
 ### BUILD
 Implement only an approved and clearly scoped plan. Preserve existing work and follow the architecture. Each BUILD task defines scope, permitted files, expected changes, commands, tests, acceptance criteria, Git boundaries and prohibited operations.
 
+### Independent validation (Internal Validation track)
+Standard delivery process for MOVA slices:
+
+**Plan → Build → Implementer tests → Independent FCC QA → Defect resolution → Independent re-verification → Review → Commit → PR → CI → Merge.**
+
+- For substantial features the implementation agent should autonomously assign an independent FCC tester where supported, with environment setup instructions, scenario definitions, expected outcomes, test commands and a no-edit mandate.
+- The disposable validation environment and scenario runner live in `docs/implementation/INTERNAL-VALIDATION.md` (`validation_env up|reset|down|status`; never production).
+- The tester must report independently (commands, environment, pass/fail, defects, unverified areas). Do not treat the implementer's test results as independent QA evidence.
+- If a tester agent cannot be spawned, the implementation report must state that clearly and a separate verification pass performed instead.
+- Genuine defects found by the tester are resolved and independently re-verified before commit/merge.
+
 ## Decision Control
 
 Document material technical decisions in `docs/decisions/`. An architecture deviation requires an ADR and approval before implementation. The accepted ADRs in Architecture v2.0 remain authoritative.
@@ -87,4 +98,5 @@ After each milestone update `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md`, releva
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`).
 - Short-lived branches; `main` is protected in the remote.
 - Never force-push. Never commit failed or unreviewed work just to create a milestone.
-- Do not push until the target remote is verified **private** and approved.
+- The target remote (`Urodin-Tech-Systems/MOVA`) is intentionally **public** by owner decision (established project decision, followed for PRs #19-#27 and confirmed again 2026-12-15 for the D3.6b S0 PR). Routine pushes to this remote are therefore approved; never commit secrets, credentials, `.env` files, production exports, or real client/patient data.
+
