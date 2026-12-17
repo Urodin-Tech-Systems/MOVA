@@ -43,6 +43,8 @@ export interface DelegationGrantRecord {
   suspended_at: string | null;
   revoked_by_id: string | null;
   revoked_at: string | null;
+  withdrawn_by_id: string | null;
+  withdrawn_at: string | null;
   status_reason: string;
   effective_from: string | null;
   expires_at: string | null;

@@ -309,6 +309,7 @@ class DelegationGrant(models.Model):
         SUSPENDED = "suspended", "Suspended"
         REVOKED = "revoked", "Revoked"
         EXPIRED = "expired", "Expired"
+        WITHDRAWN = "withdrawn", "Withdrawn"
 
     id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
     tenant = models.ForeignKey(
@@ -395,6 +396,14 @@ class DelegationGrant(models.Model):
         blank=True,
     )
     revoked_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_grants_withdrawn",
+        null=True,
+        blank=True,
+    )
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
     status_reason = models.TextField(blank=True, db_default="")
     effective_from = models.DateTimeField()
     expires_at = models.DateTimeField()
@@ -455,28 +464,31 @@ class DelegationGrant(models.Model):
                 name="ck_dgrant_active_requires_acceptance",
             ),
             models.CheckConstraint(
+                # Actor deletion must SET_NULL without erasing decision evidence.
                 condition=(
-                    Q(governance_approved_by__isnull=True, governance_approved_at__isnull=True)
-                    | Q(
-                        governance_approved_by__isnull=False,
-                        governance_approved_at__isnull=False,
-                    )
+                    Q(governance_approved_by__isnull=True)
+                    | Q(governance_approved_at__isnull=False)
                 ),
                 name="ck_dgrant_governance_pair",
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(suspended_by__isnull=True, suspended_at__isnull=True)
-                    | Q(suspended_by__isnull=False, suspended_at__isnull=False)
+                    Q(suspended_by__isnull=True) | Q(suspended_at__isnull=False)
                 ),
                 name="ck_dgrant_suspended_pair",
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(revoked_by__isnull=True, revoked_at__isnull=True)
-                    | Q(revoked_by__isnull=False, revoked_at__isnull=False)
+                    Q(revoked_by__isnull=True) | Q(revoked_at__isnull=False)
                 ),
                 name="ck_dgrant_revoked_pair",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="withdrawn", withdrawn_at__isnull=False)
+                    | (~Q(status="withdrawn") & Q(withdrawn_at__isnull=True))
+                ),
+                name="ck_dgrant_withdrawn_timestamp",
             ),
         ]
 
@@ -547,15 +559,15 @@ class DelegationGrant(models.Model):
         # Acceptance consistency (decision 6).
         if bool(self.accepted_by_id) != bool(self.accepted_at):
             err("accepted_at", "accepted_by and accepted_at must be set together.")
-        if bool(self.governance_approved_by_id) != bool(self.governance_approved_at):
+        if self.governance_approved_by_id and not self.governance_approved_at:
             err(
                 "governance_approved_at",
-                "governance_approved_by and governance_approved_at must be set together.",
+                "A governance approver requires an approval timestamp.",
             )
-        if bool(self.suspended_by_id) != bool(self.suspended_at):
-            err("suspended_at", "suspended_by and suspended_at must be set together.")
-        if bool(self.revoked_by_id) != bool(self.revoked_at):
-            err("revoked_at", "revoked_by and revoked_at must be set together.")
+        if self.suspended_by_id and not self.suspended_at:
+            err("suspended_at", "A suspending actor requires a suspension timestamp.")
+        if self.revoked_by_id and not self.revoked_at:
+            err("revoked_at", "A revoking actor requires a revocation timestamp.")
         if self.governance_change_id and self.governance_change.tenant_id != self.tenant_id:
             err("governance_change", "Governance change must belong to the grant tenant.")
         if (
@@ -797,6 +809,15 @@ class Delegation(models.Model):
         null=True,
         blank=True,
     )
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegations_revoked",
+        null=True,
+        blank=True,
+    )
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.TextField(blank=True, db_default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -819,31 +840,24 @@ class Delegation(models.Model):
 
 class DelegationConversion(models.Model):
     """D3.6b conversion provenance: separate relationship linking a legacy
-    whole-bundle ``Delegation`` to the explicit-subset ``DelegationGrant``
-    that replaces it (ADR-030 S0 technical direction).
+    whole-bundle Delegation to the explicit-subset DelegationGrant that
+    replaces it (ADR-030 S0 technical direction).
 
-    This table exists so conversion lifecycle audit events can stay
-    *direct* (all ``AuditEvent`` attribution fields NULL): the existing
-    XOR constraint ``ck_audit_acting_pair`` (all-NULL direct, or
-    ``acting_for`` plus exactly one of legacy/new reference) is preserved
-    unchanged, and conversion events link legacy record, resulting grant,
-    fingerprint and correlation through this row instead.
+    S1/S2 lifecycle: prepared -> linked -> completed or closed; aborted
+    preserves superseded preparation history. S2 records atomic activation,
+    closure and legacy-revocation actor/time evidence. Notification dispatch
+    and 30-day deadline scheduling remain deferred to a later approved slice.
 
-    S1 scope: ``prepared`` -> ``linked`` -> ``aborted`` (drifted
-    preparations superseded by an attested re-preparation). Activation,
-    deadline closure and legacy revocation are later slices; a linked
-    grant is held from activation by ``delegation_service`` until then.
-
-    Re-preparation attestation fields (``reprep_attestation_*``) are
-    evidence METADATA ONLY: attestor identity, attestation timestamp and
-    the SHA-256 of the exact prepared snapshot payload. This system
-    produces and verifies NO cryptographic signature; field names and
-    docs must never claim otherwise.
+    Re-preparation attestation fields are evidence metadata only: attestor
+    identity, timestamp and SHA-256 binding to the exact prepared snapshot.
+    No cryptographic signature is produced or verified by this system.
     """
 
     class Status(models.TextChoices):
         PREPARED = "prepared", "Prepared"
         LINKED = "linked", "Linked to grant"
+        COMPLETED = "completed", "Completed"
+        CLOSED = "closed", "Closed"
         ABORTED = "aborted", "Aborted (superseded)"
 
     id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
@@ -910,6 +924,34 @@ class DelegationConversion(models.Model):
         blank=True,
     )
     linked_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_conversions_completed",
+        null=True,
+        blank=True,
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completion_kind = models.CharField(max_length=32, blank=True, db_default="")
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_conversions_closed",
+        null=True,
+        blank=True,
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
+    legacy_revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="delegation_conversions_legacy_revoked",
+        null=True,
+        blank=True,
+    )
+    legacy_revoked_at = models.DateTimeField(null=True, blank=True)
+    last_activation_blocker = models.CharField(max_length=64, blank=True, db_default="")
+    last_blocked_fingerprint = models.CharField(max_length=64, blank=True, db_default="")
+    last_blocked_grant_version = models.PositiveIntegerField(default=0, db_default=0)
     correlation_id = models.CharField(max_length=128, blank=True, db_default="")
     status_reason = models.TextField(blank=True, db_default="")
     version = models.PositiveIntegerField(default=1, db_default=1)
@@ -948,8 +990,8 @@ class DelegationConversion(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(status="prepared", resulting_grant__isnull=True)
-                    | Q(status="linked", resulting_grant__isnull=False)
-                    | Q(status="aborted")
+                    | Q(status__in=["linked", "completed", "closed"], resulting_grant__isnull=False)
+                    | Q(status="aborted", resulting_grant__isnull=True)
                 ),
                 name="ck_dconv_status_grant_pair",
             ),
@@ -982,12 +1024,55 @@ class DelegationConversion(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(linked_by__isnull=True, linked_at__isnull=True)
-                    | Q(linked_by__isnull=False, linked_at__isnull=False)
+                    Q(status__in=["prepared", "aborted"], linked_at__isnull=True)
+                    | Q(status__in=["linked", "completed", "closed"], linked_at__isnull=False)
                 ),
                 name="ck_dconv_linked_pair",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="completed", completed_at__isnull=False,
+                      completion_kind__in=["activation", "link_existing_active"],
+                      closed_at__isnull=True)
+                    | Q(status="closed", closed_at__isnull=False,
+                        completed_at__isnull=True, completion_kind="")
+                    | Q(status__in=["prepared", "linked", "aborted"],
+                        completed_at__isnull=True, closed_at__isnull=True,
+                        completion_kind="")
+                ),
+                name="ck_dconv_terminal_evidence",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (
+                        Q(status="completed", legacy_revoked_at__isnull=False)
+                        | Q(status="closed")
+                        | Q(
+                            status__in=["prepared", "linked", "aborted"],
+                            legacy_revoked_at__isnull=True,
+                        )
+                    )
+                    & (
+                        Q(legacy_revoked_by__isnull=True)
+                        | Q(legacy_revoked_at__isnull=False)
+                    )
+                ),
+                name="ck_dconv_legacy_revocation_evidence",
+            ),
         ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = (
+                type(self).objects.filter(pk=self.pk)
+                .values_list("status", flat=True)
+                .first()
+            )
+            if previous == self.Status.COMPLETED:
+                raise ValidationError(
+                    "Completed delegation conversions are immutable."
+                )
+        return super().save(*args, **kwargs)
 
     def clean(self) -> None:
         # NOTE: cross-row tenant consistency below is service-level
@@ -1025,6 +1110,13 @@ class DelegationConversion(models.Model):
             err("resulting_grant", "Prepared conversion must not name a grant yet.")
         if self.status == self.Status.LINKED and not self.resulting_grant_id:
             err("resulting_grant", "Linked conversion must name its grant.")
+        if self.status == self.Status.COMPLETED and not self.legacy_revoked_at:
+            err("legacy_revoked_at", "Completed conversion must record legacy revocation.")
+        if self.status in (self.Status.PREPARED, self.Status.LINKED, self.Status.ABORTED):
+            if self.legacy_revoked_at or self.legacy_revoked_by_id:
+                err("legacy_revoked_at", "Legacy revocation evidence is not valid in this state.")
+        if self.legacy_revoked_by_id and not self.legacy_revoked_at:
+            err("legacy_revoked_by", "Legacy revocation actor requires a revocation timestamp.")
         # NOTE: reprep_snapshot_sha256 uses db_default, so on an unsaved
         # instance it holds a DatabaseDefault sentinel (truthy, not a str).
         attestation_parts = [

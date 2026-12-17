@@ -282,6 +282,12 @@ def _apply_and_settle(request, change):
     applied, transitioned = _mark_applied(request, change.id)
     if applied is None:
         return _error("not_found", "Governance change not found.", status.HTTP_404_NOT_FOUND)
+    if applied.status == GovernanceChange.Status.APPLY_FAILED:
+        return _error(
+            "apply_failed",
+            applied.failure_reason or "Governance application failed.",
+            status.HTTP_409_CONFLICT,
+        )
     if not transitioned and applied.status != GovernanceChange.Status.APPLIED:
         return _error(
             "invalid_state", "Change was already settled by a concurrent request.",
@@ -369,6 +375,12 @@ def _decide(request, change_id, verb):
                 change.save(
                     update_fields=["status", "checker", "decided_at", "version", "updated_at"]
                 )
+                if change.change_type == GovernanceChange.ChangeType.DELEGATION_GRANT:
+                    from platform_core.authorization.conversion_service import (
+                        close_rejected_governance_locked,
+                    )
+
+                    close_rejected_governance_locked(change=change, actor=request.user)
                 _audit_outbox(
                     request, change, "authorization.governance.reject",
                     "authorization.governance.rejected",
