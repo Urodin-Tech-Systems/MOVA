@@ -1,162 +1,96 @@
-﻿# MOVA
+# MOVA
+
 ## Management & Operations Value Application
 
-MOVA is being developed by Urodin Tech Systems (UTS) as an configurable enterprise
-operations platform connecting people, organisational authority, projects,
-procurement, resources, finance, workflows, evidence and management
-information. The problem it addresses is
-fragmented administration: organizations typically track requests,
-approvals, stock, money and assets across spreadsheets, paper records and
-disconnected tools, which makes accountability and auditability hard. MOVA
-is intended to bring those records into one configurable system where
-decisions, commitments, resources and outcomes can be traced.
+MOVA is an enterprise operations platform I am building through [Urodin Tech Systems (UTS)](https://github.com/Urodin-Tech-Systems). It is intended for organisations that need to manage requests, approvals, procurement, finance, stock, assets, projects, people and day-to-day operations without spreading the work across disconnected spreadsheets, paper files and separate systems.
 
-The intended users are administrators and operational staff in
-organizations that manage purchasing, stores, internal resources and
-approvals — not retail point-of-sale customers. MOVA is a development
-project, not a released product: there are no production users or
-deployments yet, and the business domains (procurement, finance, assets)
-are planned phases rather than finished features.
+I started MOVA with a practical goal: give an organisation one place to define how it is structured, who is responsible for what, how decisions are made and how resources are controlled. The system should be configurable around the organisation rather than requiring a code change for every policy, approval route or operating arrangement.
 
-## Current status
+The initial market is Malawi, with room to support organisations operating across the region. The product is being developed for NGOs, companies, schools, institutions and public-sector organisations with multi-site operations. It is not a retail point-of-sale product and is separate from UTS Smart POS + Merchant Inventory Tracker.
 
-The repository is at **Phase 1, Increment 1.2-D2** (implemented and
-verified locally 2026-12-14 on branch `feat/1.2-d2-unit-scopes-role-admin`;
-delivery to `main` via pull request pending required CI at the time of
-writing). D1 merged to `main` via PR #17 (merge commit `ea3dd7e`).
-Nothing is deployed or released.
+> **Status — 19 December 2026:** MOVA is in Phase 1, building out Platform Core. The foundation, organisation profile, organisational structure and unit-scope/role-administration increments are merged into main. D3.6b S1 and S2 are also merged. D4 workflow-definition discovery and design are complete; D4.1 persistence work has not started. MOVA is not deployed, commercially launched or in production use.
 
-Implemented and locally verified so far:
+## What I am building
 
-- Platform foundation: Django modular monolith, PostgreSQL with
-  tenant-scoped row-level security, and CI quality gates.
-- Identity and authorization: session authentication, server-verified
-  tenant/organization context, and a deny-by-default permission system
-  with roles and scoped assignments.
-- Application shell: authenticated Next.js interface with
-  permission-aware navigation and organization context switching.
-- Organization Profile Management (Slice C): editable organization
-  identity, contact, address, localization and financial-configuration
-  fields behind `GET`/`PATCH /api/v1/organization/profile`, enforced by
-  `organization.read` / `organization.update` permissions, with audit
-  history and transactional outbox events for actual changes.
-- Organisational Structure Foundation (Increment 1.2-D1): configurable
-  unit types and units under a designated organization root,
-  effective-dated placements with cycle-safe, concurrency-locked moves
-  that preserve history, typed non-structural relationships,
-  `Site.home_unit` backfilled idempotently from existing Sites,
-  effective-dated unit assignments and reporting lines (reporting lines
-  never grant permissions), all behind new
-  `organization.structure.*` / `organization.unit_assignment.*`
-  permissions with PostgreSQL row-level security, audit and outbox
-  events, plus a permission-aware structure tree/assignment interface.
+MOVA is designed around connected organisational records and controlled lifecycles. The intended platform includes:
 
-- Unit Scopes + Role Administration (Increment 1.2-D2): generalised unit
-  `AccessScope` kind with exactly-one-target constraints, Tier-3
-  per-permission inheritance (`none`/`read`/`manage` from the platform
-  registry), versioned sensitive boundaries blocking inherited sensitive
-  reach, organisation role administration with Tier-2 maker-checker
-  governance for sensitive changes (immediate revocation/narrowing),
-  read-only effective-access inspection (legacy ADR-030 delegation grants
-  tagged, redesign deferred to D3), PostgreSQL RLS, audit/outbox, and a
-  permission-aware roles UI with real-browser verification.
+- **Organisation and access management:** tenants, organisations, organisational structures, memberships, roles, permissions, scoped assignments and authority.
+- **Workflow and configuration:** organisation-specific approval routes, typed conditions, approval groups, versioned configuration and governed publication.
+- **Projects and grants:** funding sources, budgets, activities, work orders, milestones and donor reporting.
+- **Procurement and supply:** requisitions, suppliers, sourcing, quotations, purchase orders, receipts, service acceptance and invoice matching.
+- **Finance and accounting:** budget control, commitments, cash and bank records, advances, liquidation, payables, receivables, journals and reconciliation.
+- **Resources and logistics:** inventory, stores, assets, custody, fleet, travel and logistics.
+- **People and workforce:** people records, leave, timesheets and, later, payroll.
+- **Governance and performance:** policy and control registers, compliance records and management reporting.
 
-Planned (architecture v2.1):
-approval authority/safe delegation (next, D3), workflow definitions,
-then Projects & Grants, Procurement, Inventory, Finance foundations,
-People/Leave, Timesheets & Effort Allocation, Travel/Fleet/Assets, and
-Payroll as a future domain; plus offline synchronization and reporting.
-See `docs/architecture/MODULE-CATALOGUE.md` for the module catalogue. See
-`docs/implementation/ROADMAP.md` for the phased plan.
+That is the product direction, not a claim that all these modules are already implemented. The current code is concentrated on Platform Core. The business domains will be added in dependency order and will use the shared platform services rather than each inventing its own access, workflow and audit mechanisms.
 
-Verification performed for D1 (locally): 97 backend
-unit/integration tests, 20 PostgreSQL RLS/security tests plus a
-genuinely concurrent opposing-moves test against the real service on
-PostgreSQL, 37 frontend tests, frontend lint/typecheck/production
-build, Ruff, Django and migration-drift checks, OpenAPI validation,
-and real-Chrome browser verification of the running application
-(create/edit/move units, validation errors, assignments, reporting
-lines, persistence after reload, and read-only permission denial;
-genuine screenshots under `docs/implementation/screenshots/`).
+## What is implemented
 
-Verification performed for Slice C: locally, 72 backend
-unit/integration tests, 13 PostgreSQL RLS tests against the real
-database roles, 29 frontend tests, frontend lint/typecheck/production
-build, Ruff, Django checks, migration consistency, OpenAPI validation,
-and a clean-database migration run. Remotely, PR #13 required checks
-(Backend lint/migrations/tests/RLS and Frontend lint/typecheck/build)
-passed on GitHub Actions, as did the advisory Dependency audit and
-Secret scan (see `IMPLEMENTATION_LOG.md`). Post-merge, the running
-local application was inspected in a browser (login, authenticated
-dashboard, organization profile view/edit) and genuine screenshots
-were captured under `docs/implementation/screenshots/`.
+The current main baseline is **d6025ea**.
 
-## Authoritative Architecture
+| Area | Current position |
+|---|---|
+| Engineering foundation | Django modular monolith, Next.js application, PostgreSQL, Docker Compose, migrations, CI and tenant-isolation controls |
+| Identity and authorization | Session authentication, verified tenant/organisation context, deny-by-default permissions, roles and scoped assignments |
+| Organisation profile | Organisation profile API and permission-aware interface, with audit and transactional outbox evidence |
+| Organisational structure (D1) | Unit types, units, effective-dated placements, typed relationships, unit assignments and reporting lines |
+| Unit scopes and role administration (D2) | Unit-scoped access, permission inheritance, sensitive boundaries, role administration and Tier-2 governance |
+| Delegation work (D3.6b S1/S2) | Conversion provenance, preparation/linkage, controlled activation and closure of legacy delegation records; merged through PRs #29 and #30 |
+| Workflow definitions (D4) | Discovery and implementation mapping complete. Persistence, validation, simulation, governance integration and UI are not yet implemented. |
 
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md` (Version 2.1, 13 December 2026; supersedes v2.0 where stated - v2.0 preserved unchanged as historical baseline).
+D3.6b S3 work exists separately in the preserved local checkout. It is not part of the current main baseline or this D4 worktree. Its uncommitted files and database work must remain separate until that work is reviewed and an integration plan is agreed.
 
-The original `.docx` and the UTS Product Portfolio PDF are not present in this workspace. The Markdown architecture is the working engineering authority.
+## Current development focus: D4 Workflow Definitions
 
-## Technology Baseline
+D4 adds the definition side of the workflow capability described in Architecture v2.1 and ADR-032. It covers organisation-scoped definitions, immutable versions, typed stages and routing rules, validation, synthetic-data simulation, and governed publication and activation.
 
-- Frontend: Next.js, React, TypeScript, Tailwind CSS
-- Backend: Python, Django, Django REST Framework
-- Database: PostgreSQL
-- Tenant isolation: application authorization, database constraints and PostgreSQL RLS
-- Runtime: Docker/OCI containers
-- CI/CD: GitHub Actions
-- Testing: pytest (unit, integration and PostgreSQL security suites), Vitest frontend tests
+D4 does **not** implement workflow execution. There are no workflow instances, approval tasks, inbox, transaction snapshots, timers, reminder dispatch or escalation workers in this increment. The durable-worker decision in ADR-020 remains relevant to execution timers and escalation, not to defining workflows.
 
-## Architecture in brief
+The D4 design uses the existing platform:
 
-MOVA starts as a modular monolith: one Django application with clearly
-separated platform-core modules (tenants, organizations, identity,
-authorization, audit, events) and a Next.js frontend. A tenant is the
-commercial and security boundary; organizations live inside a tenant and
-carry their own profile and memberships. The active tenant and
-organization for a request are always derived on the server from the
-authenticated user's memberships — the browser can request a context,
-but the server only accepts memberships it can verify. PostgreSQL
-row-level security is used as defence in depth on top of application
-authorization, not instead of it. The full approved design is in
-`docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md`, with the
-module catalogue in `docs/architecture/MODULE-CATALOGUE.md` and decisions
-ADR-028 to ADR-036 in `docs/decisions/`.
+- Tenant and organisation context comes from verified memberships.
+- Existing permissions and authorization services remain the security boundary.
+- Existing GovernanceChange and Tier-2 maker-checker controls are extended for publication and activation.
+- Audit and outbox records follow existing transaction patterns.
+- PostgreSQL constraints and FORCE RLS protect workflow records.
+- The operator interface is a structured editor, not a BPMN canvas or free-form expression builder.
 
-## Repository Structure
+The supported resolver vocabulary is deliberately limited to services that exist today: **unit_manager**, **requester_manager**, non-monetary **role_holder** and **functional_lead**. **authority_holder** and **budget_holder** remain unsupported until the ApprovalAuthority model in ADR-031 is implemented. A vacant or unresolved approver must be reported as unresolved; the system must not guess a person.
 
-```
-apps/
-  api/            Django project, platform core and domain modules
-  web/            Next.js application shell
-infrastructure/
-  docker/         Container and PostgreSQL role provisioning
-scripts/
-  powershell/     Windows-first development commands
-  bash/           Linux/WSL compatibility commands
-tests/
-  unit/           Fast unit tests
-  integration/    Database/integration tests
-  e2e/            Browser end-to-end tests (later)
-  security/       Tenant-isolation and security tests
-docs/
-  architecture/   Approved architecture
-  decisions/      Architecture Decision Records
-  implementation/ Roadmap and phase plans
-  operations/     Setup, commands, database and deployment operations
-  security/       Tenant isolation, secrets, audit and security testing
-  testing/        Test strategy and evidence
-```
+## Architecture and technology
 
-## Development
+MOVA starts as a modular monolith. Django and Django REST Framework provide the backend; Next.js, React and TypeScript provide the web application; PostgreSQL is the system of record. Docker/OCI provides the development and packaging baseline, and GitHub Actions runs the repository checks.
 
-See `docs/operations/WINDOWS-DEVELOPMENT.md` and `docs/operations/COMMANDS.md`.
+The tenant is the commercial and security boundary. Organisations sit inside tenants. The browser may request a context, but the server verifies it against the authenticated user's active memberships. Application authorization, database constraints and PostgreSQL row-level security work together; RLS is an additional boundary, not a replacement for API authorization.
 
-Quick start (after installing Docker Desktop, Python 3.13, uv and Node.js):
+The current engineering authority is [Architecture v2.1](docs/architecture/MOVA_Enterprise_System_Architecture_v2.1.md). Version 2.0 is retained as the historical baseline. The detailed module catalogue is maintained separately in [MODULE-CATALOGUE.md](docs/architecture/MODULE-CATALOGUE.md), and accepted decisions are listed in the [ADR register](docs/decisions/ADR-REGISTER.md).
 
-```powershell
+## Verification
+
+Verification is recorded by milestone and environment in [IMPLEMENTATION_LOG.md](IMPLEMENTATION_LOG.md). Results from different increments should not be added together and presented as one current test total.
+
+Examples of recorded evidence include:
+
+- D1: 97 backend unit/integration tests, 20 PostgreSQL RLS/security tests plus a separate concurrent-move test, and 37 frontend tests passed; lint, typecheck, build and browser checks passed.
+- D2: 121 backend unit/integration tests and 28 PostgreSQL RLS tests passed; 41 frontend tests passed; lint, typecheck and production build passed.
+- D3.6b S2: 249 backend tests passed with 27 skipped, 14 PostgreSQL security tests passed, and 45 frontend tests passed; Ruff, Django checks, migration-drift checks, lint, typecheck and build passed. The scoped independent review and its evidence boundaries are recorded in the implementation log.
+
+These are milestone results, not proof of production readiness. MOVA has not been deployed or released.
+
+## Run locally
+
+The development workflow uses Docker Compose for PostgreSQL, uv for Python dependencies and npm for the web application.
+
+1. Install Docker Desktop, Python 3.13, uv and Node.js.
+2. Copy .env.example to .env and set local-only values.
+3. Follow [Windows development](docs/operations/WINDOWS-DEVELOPMENT.md).
+4. Use the [command catalogue](docs/operations/COMMANDS.md) for database provisioning, migrations, seeding and application startup.
+
+Quick start:
+
+~~~powershell
 Copy-Item .env.example .env
-# replace placeholders in .env with distinct local-only values
 uv sync --extra dev
 npm ci --prefix apps/web
 docker compose up -d db
@@ -164,40 +98,44 @@ powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 db-provisio
 powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 migrate
 powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 seed
 powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 backend
-# in a second terminal
+# In a second terminal:
 powershell -ExecutionPolicy Bypass -File scripts/powershell/mova.ps1 frontend
-```
+~~~
 
-Backend health: `http://localhost:8000/api/v1/health/live` and `/api/v1/health/ready`.
-Frontend: `http://localhost:3000`. After signing in, the organization
-profile is available at `/organization` when the user's role grants
-`organization.read`.
+Use synthetic data and local credentials. Do not reset persistent Docker volumes or local databases as a shortcut.
 
-Useful documentation:
+## Repository layout
 
-- `PROJECT_STATUS.md` — what is implemented, verified, planned or blocked.
-- `IMPLEMENTATION_LOG.md` — dated record of work and actual test evidence.
-- `docs/implementation/ROADMAP.md` — phased delivery plan.
-- `docs/operations/COMMANDS.md` — day-to-day commands.
-- `docs/security/TENANT-ISOLATION.md` — how tenant isolation is enforced and tested.
+~~~text
+apps/
+  api/            Django project, Platform Core and domain applications
+  web/            Next.js application
+docs/
+  architecture/   Current architecture and module catalogue
+  decisions/      Architecture Decision Records
+  implementation/ Roadmap, increment plans and implementation notes
+  operations/     Windows setup and command reference
+  security/       Tenant isolation and security controls
+  testing/        Test strategy
+infrastructure/   Docker and PostgreSQL setup
+scripts/          PowerShell and Bash development helpers
+tests/            Unit, integration, security and validation tests
+~~~
 
-## Architectural Rules
+## Engineering principles
 
-1. Begin with a modular monolith; no microservices without an approved ADR.
-2. Centralized multi-tenant SaaS is the default; preserve dedicated, customer-hosted and hybrid support.
-3. Tenant isolation is a first-class security property and is release-blocking.
-4. Offline operations require durable synchronization and domain-specific conflict handling.
-5. Never use last-write-wins for financial records, approvals, stock balances or asset custody.
-6. Posted financial entries are immutable and corrected through reversals.
-7. Organization configuration must not require source-code changes for ordinary policies and workflows.
-8. Preserve audit history and historical configuration snapshots.
-9. Do not expand product scope reactively during implementation.
+1. Keep the modular monolith until there is evidence and an ADR for a different boundary.
+2. Treat tenant and organisation context as server-verified security facts.
+3. Enforce authorization in the API; hiding a button is not access control.
+4. Keep domain ownership clear. A module should not write another module's private tables.
+5. Preserve history. Correct posted records through controlled reversals or adjustments, not silent edits.
+6. Treat approval, commitment, receipt, payment and reconciliation as separate acts.
+7. Keep configuration typed, versioned and governed.
+8. Record what was actually implemented and tested. A plan, passing build or screenshot is not proof of a complete workflow.
+9. Do not add product scope during implementation without documenting the reason and updating the architecture where necessary.
 
-## Product Boundary
+## Product and repository
 
-MOVA is independent of the UTS Smart POS + Merchant Inventory Tracker and other UTS products. MOVA manages organizational purchasing, stores, internal stock and resources. Retail till/POS checkout is outside its scope.
+MOVA is an independent UTS product. It does not share a product identity or scope with UTS Smart POS + Merchant Inventory Tracker.
 
-## Governance
-
-The approved architecture takes precedence over assumptions, generated code and undocumented implementation choices. Material deviations require an ADR and product-owner approval. See `AGENTS.md`, `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md` and `docs/`.
-
+The repository is public so the implementation and engineering work can be reviewed. No open-source licence has been selected. Public visibility does not grant permission to reuse, redistribute or commercialise the code.

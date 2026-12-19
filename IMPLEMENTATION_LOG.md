@@ -1109,3 +1109,14 @@ This historical entry is superseded by the independent S2 review closeout record
 - Deferred scope: no executable deadline closure for activation-blocked records (R2), 30-day disposition tracking (R4), confirmed notification dispatch clock start (R8), or UTC 720-hour half-open deadline enforcement (R9) was implemented or verified in S2. These remain later D3.6b work.
 - No production conversion, notification dispatch, deadline sweep, scheduler activation, production data access or deployment occurred.
 - Release gate: deliberate S2-only staging and staged-diff review may proceed; commit/push/PR require separate explicit owner approval. Protected CI must pass, including PostgreSQL RLS/concurrency and frontend jobs, before any merge; merge requires separate explicit owner approval.
+
+
+## 2026-12-19 — Main baseline and documentation refresh
+
+D3.6b S2 is included in main through PR #30 (merge commit ae06dbc). The current main baseline is d6025ea. The S2 merge does not complete the full D3.6b scope: R2, R4, R8 and R9 remain deferred/not verified, and later D3.6b work remains outside this baseline.
+
+The D4 worktree remains on feat/1.2-d4-workflow-definitions at base d6025ea. The separate MOVA checkout containing uncommitted D3.6b work was not accessed or changed. D4.0 discovery and design are complete; D4.1 has not started.
+
+Documentation was refreshed in the D4 worktree: the root README now explains the product, current implementation, architecture, evidence and development setup in first-person project language; PROJECT_STATUS and ROADMAP distinguish merged work from the separate D3.6b checkout and the unstarted D4.1 slice; the documentation and architecture indexes identify the current sources; the D4 plan, scope decisions, implementation map and build tasks now use consistent terminology and reflect the agreed resolver, governance, effective-date, withdrawal and simulation boundaries; CHANGELOG reflects the merged baseline. Accepted ADRs and Architecture v2.1 were not changed. Historical implementation entries were retained.
+
+This was a documentation-only change. No application code, migrations or tests were changed or run. Git status was checked: the tracked changes are documentation files and the five D4 planning/task documents remain untracked for review. No commit, push, PR, merge or deployment was performed as part of this refresh.
