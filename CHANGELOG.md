@@ -1,31 +1,24 @@
 # Changelog
 
-All notable changes to MOVA will be documented in this file.
+This file records changes that have reached the repository baseline. Detailed implementation history and test evidence are in IMPLEMENTATION_LOG.md. No release has been tagged.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
+## Unreleased
 
 ### Added
 
-- Project-wide CI foundation (CI-1): Django system and migration consistency
-  checks, OpenAPI schema and report-only coverage artifacts, advisory
-  dependency/security scanning, and Dependabot configuration.
-- Increment 1.2 Slice A: Next.js same-origin authentication proxy, login page,
-  session bootstrap, logout flow, and CSRF handling (PR #1).
+- Foundation 0.1: Django and DRF backend, Next.js frontend, PostgreSQL tenant isolation, audit foundations, Docker development setup and CI.
+- Increment 1.1: authentication, verified tenant context and authorization foundation.
+- Increment 1.2: authenticated application shell and organisation profile.
+- D1: organisational units, placements, relationships, assignments and reporting lines.
+- D2: unit scopes, permission inheritance, sensitive boundaries and role administration.
+- D3.6b S1: delegation conversion provenance, preparation and linkage (PR #29).
+- D3.6b S2: conversion activation, closure and legacy-authority handling (PR #30).
 
 ### Changed
 
-- GitHub Actions are pinned to immutable commit SHAs with version comments.
+- GitHub Actions workflows use immutable action commit SHAs with version comments.
+- CI includes Django checks, migration consistency, OpenAPI validation, coverage artifacts and advisory dependency/security scanning.
 
-## [0.1.0] - unreleased
+## Release status
 
-### Added
-
-- Foundation 0.1 and Increment 1.1: Django + DRF backend foundations,
-  identity/authorization model, PostgreSQL tenant isolation with RLS,
-  audit foundations, and Next.js frontend scaffold.
-
-No release tag has been created yet. The candidate release target is
-`v0.2.0` after Increment 1.2.
+The repository has no release tag and MOVA has not been deployed or released. Version numbers should be assigned when a release is actually prepared, not used as placeholders for merged development increments.

@@ -1,68 +1,94 @@
 # MOVA Implementation Roadmap
 
+This roadmap follows [Architecture v2.1](../architecture/MOVA_Enterprise_System_Architecture_v2.1.md) and the accepted ADRs. It shows the intended delivery order and the actual position of the current increments. Detailed implementation and test evidence stays in the [Implementation Log](../../IMPLEMENTATION_LOG.md).
 
-Derived from Architecture v2.1 (superseding the v2.0 Section 27 sequencing where revised). Only the current increment is approved for implementation. Historical phase records are preserved; nothing is marked complete without implementation evidence in `IMPLEMENTATION_LOG.md`.
-
-## Phase plan (revised v2.1)
+## Delivery plan
 
 | Phase | Scope | Exit condition | Status |
 |---|---|---|---|
-| 0 - Engineering foundation | Repo, CI, environment, standards, Next/Django skeleton, PostgreSQL, tenant context, migrations, observability, ADRs, security baseline | Fresh environment reproducible; CI and tenant-isolation foundation proven | **VERIFIED LOCALLY AND IN REMOTE CI** (Foundation 0.1; CI green since 2026-12-05) |
-| 1 - Platform core | Tenant/org hierarchy & structure, identity, permissions/scopes, approval authority & safe delegation, workflow definitions/versioning/simulation, configuration governance, org CMS, audit, documents, notifications, module entitlements/activation | Customer configures organization, structure, roles, authority, policies, forms and approvals without code changes | **IN PROGRESS** - D1/D2 merged; D3.6b S0 and S1 merged (S1 PR #29); S2 implemented locally; scoped independent FCC code review approved PR preparation 2026-12-17. R2/R4/R8/R9 deferred/not verified; S3-S6 and later platform increments remain incomplete. |
-| 2 - First workflow-consuming operational domains | Executable workflow engine (instances/snapshots/timers via durable worker, ADR-020) proven through a real domain; requests and procurement (requisition -> approval -> financial review/clearance -> authority -> sourcing/PO -> receipt/service acceptance -> invoice match -> payment -> reconciliation) with **Finance foundations** (chart/budget control/commitments/cash records, posting services) sufficient for those flows | End-to-end request/procure-to-pay lifecycle with approval != payment, SoD and authority enforced | Planned - does **not** depend on unfinished Payroll or Timesheets |
-| 3 - Operational & financial domains | Procurement completion, Inventory/stores, Finance completion (double-entry GL, AP/AR, advances/liquidation, claims, reconciliation, close), Projects & Grants, People & Workforce, Leave & Absence, Timesheets & Effort Allocation, Travel, Fleet, Assets, Logistics | Connected operational/financial lifecycles; project/grant and donor reporting work; timesheets feed costing where configured | Planned (sequenced by dependency, below) |
-| 4 - Payroll & governance completion | Payroll Management (after People, Timesheets inputs and Finance foundations mature), Governance/Compliance completion, advanced reporting/integrations | Payroll lifecycle (calculated != approved != posted != paid) with Finance-owned postings; jurisdiction packs validated per country | Planned - Payroll is a **future** domain, not a Phase 3 blocker |
-| 5 - Field/offline/integrations | PWA offline workspace, sync protocol/conflicts (Timesheets drafts offline-tolerant), provider adapters | Offline flows pass tests; connectors reconcile safely | Planned (offline foundations/design in Phases 0-1; full sync phased) |
-| 6 - Intelligence and deployment breadth | Analytics/read models, dedicated/customer-hosted/hybrid profiles, DR/PITR proof, SSO (ADR-014), enterprise operations | All deployment profiles meet acceptance, incl. restore-tested DR | Planned |
+| 0 — Engineering foundation | Repository, CI, development environment, Django/Next.js foundation, PostgreSQL, tenant context, migrations, security baseline and engineering documentation | Reproducible development setup; CI and tenant-isolation foundation verified | **Implemented and verified** |
+| 1 — Platform Core | Tenant/org structure, identity, authorization, scopes, authority, delegation, workflow definitions, configuration governance, audit/events, documents, notifications and module controls | An organisation can manage its structure, access and operating configuration without ordinary policy changes requiring code changes | **In progress.** D1 and D2 are merged. D3.6b S1 and S2 are merged. D4 discovery is complete; D4.1 has not started. Remaining D3.6b and D5 work is outstanding. |
+| 2 — First consuming domains | Workflow execution, requests and procurement, with the Finance foundations needed for budget control, commitments and payment records | A controlled request-to-procure-to-pay lifecycle with approval, commitment, receipt, payment and reconciliation kept distinct | Planned |
+| 3 — Operational and financial domains | Procurement completion, Inventory/Stores, Finance completion, Projects & Grants, People & Workforce, Leave, Timesheets, Travel, Fleet, Assets and Logistics | Connected operational and financial records, project/grant costing and reporting | Planned |
+| 4 — Payroll and governance completion | Payroll, Governance/Compliance, advanced reporting and integrations | Payroll lifecycle and Finance-owned postings; jurisdiction-specific rules validated before use | Planned. Payroll is a later domain, not a prerequisite for People Operations or Timesheets. |
+| 5 — Field operations and offline | PWA workspace, durable command outbox, synchronization, conflict handling and provider adapters | Offline flows reconcile safely with server-authoritative records | Planned |
+| 6 — Intelligence and deployment | Management intelligence, deployment profiles, resilience, backup/recovery, operational monitoring and customer-hosted support | Deployment and operational requirements verified for the selected model | Planned |
 
-## Increment 1.2 sequencing (Platform Core completion)
+## Current Platform Core sequence
 
-| Increment | Scope | Depends on | Status |
-|---|---|---|---|
-| 1.2-D1 - Organisational Structure Foundation (MERGED) | Unit types + units; effective-dated placements & hierarchy integrity (cycles, concurrent opposing moves); typed non-structural relationships; Site.home_unit + safe backfill; UnitAssignment + ReportingLine; API authorization + tenant/org isolation; tests, migrations, minimal usable tree/assignment UI | ADR-028, ADR-033 | Merged PR #17; implemented and verified locally/CI. |
-| 1.2-D2 - Unit scopes + role administration (MERGED) | Generalised AccessScope (unit kind), per-permission inheritance, sensitive_boundary, role editor + effective-access/impact preview, Tier-2 maker-checker governance | D1; ADR-029, ADR-034 | Merged PR #18; implemented and verified locally/CI. |
-| 1.2-D3 - Approval authority + safe delegation | ApprovalAuthority + resolver; **ADR-030 delegation redesign before any delegation API**; audit acting-as fields; SoD v1 | D2; ADR-030, ADR-031 | D3.6a and D3.6b S0/S1 merged; D3.6b S2 implemented locally; scoped FCC review approved PR preparation 2026-12-17. R2/R4/R8/R9 deferred/not verified. Later D3.6b slices remain planned/not started. |
-| 1.2-D4 - Workflow definitions | Workflow module: definitions, immutable versions, typed stage schema, simulation/validation, Tier-2 publication. No execution engine yet | D3; ADR-032, ADR-034, ADR-020 (worker - execution only) | Planned |
-| 1.2-D5 - Module catalogue controls (v2.1 addition) | Platform availability / tenant entitlement / organisation activation machinery + dependency checks (ADR-035) sequenced with the first activatable business module; Core built first | D4 or first consuming module | Planned |
+| Increment | Scope | Status |
+|---|---|---|
+| Foundation 0.1 / CI | Repository and runtime foundation, database roles, RLS, CI | Implemented and verified |
+| Increment 1.1 | Authentication, verified context and authorization foundation | Merged and verified |
+| Increment 1.2 Slice B/C | Authenticated application shell and organisation profile | Merged; Slice C via PR #13 |
+| D1 | Organisational structure, placements, relationships, assignments and reporting lines | Merged via PR #17 |
+| D2 | Unit scopes, inheritance, sensitive boundaries and role administration | Merged via PR #18 |
+| D3.6b S1 | Delegation conversion provenance, preparation and linkage | Merged via PR #29 |
+| D3.6b S2 | Conversion activation and closure | Merged via PR #30 |
+| D3.6b S3–S6 | Remaining notification/deadline, evaluator and closeout work | Not part of current main; S3 work is preserved in a separate local checkout |
+| D4.0 | Workflow-definition discovery and implementation mapping | Complete |
+| D4.1 | Persistence and lifecycle foundation | Not started |
+| D4.2 | Typed schema and validation | Planned |
+| D4.3 | Deterministic simulation | Planned |
+| D4.4 | Governance integration and API | Planned |
+| D4.5 | Structured operator interface | Planned |
+| D4.6 | Hardening, verification and handover | Planned |
+| D5 | Module availability, entitlement and organisation activation | Planned |
 
-## Dependency logic (why this order)
+## D4 — Workflow Definitions
 
-- **Structure before authority/workflow:** approver resolution, scopes and snapshots all consume placements/assignments (D1); authority (D3) consumes scopes (D2).
-- **Delegation never precedes ADR-030:** the current whole-bundle delegation evaluation must be redesigned and tested before any delegation endpoint exists.
-- **Execution with a consumer:** workflow execution (Phase 2) ships inside requests/procurement, not as an unused engine; Finance *foundations* (posting services, budget commitments) are pulled into Phase 2, while the full GL suite completes in Phase 3 - foundations early, completion phased.
-- **Timesheets designed now, built late-Phase-3:** needs People records, Projects/work-order dimensions and workflow/authority maturity; it must not block, and is not blocked by, Payroll activation.
-- **Payroll last among People domains:** needs mature People + Finance posting services; statutory packs are per-jurisdiction validation work (Architecture v2.1 Section 8.4), never core hard-coding.
-- Production-readiness gates (fresh+upgrade migrations, tenant-isolation/security release-blocking, backup/restore proof, deployment profiles, DR, SSO) remain visible in Phases 5-6 and in `docs/testing/STRATEGY.md`; offline sync phases are not dropped by resequencing business modules.
+D4 builds the definition plane described by ADR-032. It gives each organisation a way to configure approval routes without embedding route-specific logic in each business module.
 
-## Foundation 0.1 milestones (historical, complete)
+D4 includes:
 
-| Milestone | Outcome |
-|---|---|
-| M0.1 | Repository and engineering governance |
-| M0.2 | Reproducible development environment and Docker foundation |
-| M0.3 | Next.js and Django application skeleton |
-| M0.4 | PostgreSQL integration and migrations |
-| M0.5 | Tenant and organization foundations |
-| M0.6 | RLS and tenant-isolation tests |
-| M0.7 | CI, quality checks and operational documentation |
+- Organisation-scoped workflow definitions and immutable versions.
+- Sequential stages, parallel approval groups and explicit quorum rules.
+- Typed approver resolvers and typed condition guards.
+- Strict schema validation and useful validation errors.
+- Deterministic simulation using synthetic transaction attributes.
+- Governed publication and activation through the existing Tier-2 governance flow.
+- Version history, safe retirement/withdrawal and a structured operator interface.
 
+D4 does not include workflow execution, instances, approval tasks, transaction snapshots, inboxes, timers, SLA clock execution, reminders, escalation workers, notification delivery or business-domain transactions. Those capabilities belong to later work and depend on the relevant execution and worker decisions.
 
-## D3.6b S2 status (2026-12-17)
+### Resolver support
 
-S2 implements conversion activation and closure only. Implementer verification:
-249 backend tests passed, 27 skipped; separate disposable-PostgreSQL security
-run: 14 passed; frontend: 45 passed; lint, typecheck, build, Ruff, Django
-check, migration-drift and diff checks passed. FCC independently reviewed the
-S2 code and evidence and approved scoped PR preparation; FCC did not itself
-execute the PostgreSQL or frontend suites.
+D4 supports only the resolver rules backed by existing services:
 
-S2 review status: APPROVED FOR SCOPED PR PREPARATION, not full ADR-030
-completion or production readiness. R1, R3, R5, R6, R7, R10 (no-extension
-rule only) and R11 pass for the implemented scope. R2, R4, R8 and R9 are
-DEFERRED / NOT VERIFIED: blocked-activation deadline closure, 30-day
-disposition tracking, confirmed-dispatch clock start, and UTC 720-hour
-half-open deadline behavior are not implemented in S2.
+- unit_manager, including supported ancestor fallback;
+- requester_manager, using the existing ReportingLine;
+- role_holder, for non-monetary roles;
+- functional_lead, where the existing assignment model supports it.
 
-No commit, push, PR, merge, deployment, production conversion, notification
-dispatch, deadline sweep or scheduler activation has occurred. S3-S6 and
-production prerequisites remain outstanding.
+authority_holder and budget_holder are not supported in D4. They remain deferred until ADR-031 ApprovalAuthority is implemented. The validator, API, simulation and UI must reject these values rather than substituting another resolver.
+
+A structurally valid definition can still have a vacant or unresolved approver at simulation time. Configuration validity and runtime resolver availability are separate results.
+
+### Governance and effective dates
+
+Publication and activation use the existing GovernanceChange mechanism. The maker and checker must differ, and the change requires a reason, impact preview, effective date and optimistic concurrency check.
+
+An immediately effective activation is applied synchronously through the existing checker-approval flow. A future-effective activation remains approved but unapplied until it is explicitly applied after its effective time. No scheduler or worker is added in D4.
+
+Withdrawal clears the active designation and permanently retires that version. A retired version cannot be reactivated; restoration requires a new version followed by the normal publication and activation process.
+
+## Worktree and integration boundaries
+
+D4 is being developed in the isolated worktree:
+
+- C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions
+- Branch: feat/1.2-d4-workflow-definitions
+- Base: d6025ea22a4fda225f54378fda929e10e6995a5f
+
+The separate C:\Users\fortu\UTS\Projects\MOVA checkout contains uncommitted D3.6b work. It is not part of this worktree and must remain untouched. D3.6b S3–S6 are not included in the current D4 base. Any later integration must account for the migration numbers already used by the D4 branch.
+
+## Delivery rules
+
+1. Keep each increment within its stated scope.
+2. Inspect the existing implementation before choosing service or model boundaries.
+3. Preserve accepted architecture decisions. A material deviation needs a documented ADR.
+4. Record actual test commands, results, environment and limitations in the implementation log.
+5. Keep SQLite functional tests separate from PostgreSQL/RLS evidence.
+6. Do not describe a planned capability as implemented.
+7. Keep local data and Docker volumes intact.
+8. Git publication, merge, release and deployment are separate actions and are not implied by implementation work.
