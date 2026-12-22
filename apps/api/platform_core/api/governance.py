@@ -6,6 +6,8 @@ and tagged ``legacy_delegation`` -- never hidden (PO 4.4; ADR-030 fix is D3).
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -112,12 +114,29 @@ class GovernanceListCreateView(APIView):
         description="List Tier-2 governance changes visible in the active tenant.",
     )
     def get(self, request):
+        organization_id = request.query_params.get("organization_id")
+        if organization_id:
+            try:
+                organization_id = str(UUID(str(organization_id)))
+            except (ValueError, TypeError, AttributeError):
+                return _error("validation_error", "organization_id must be a valid UUID.")
+        change_types = request.query_params.getlist("change_type")
+        valid_types = {choice[0] for choice in GovernanceChange.ChangeType.choices}
+        invalid_types = [value for value in change_types if value not in valid_types]
+        if invalid_types:
+            return _error(
+                "validation_error",
+                f"Unsupported governance change_type '{invalid_types[0]}'.",
+            )
         with tenant_context(
             request.tenant.id, request.organization.id if request.organization else None
         ):
-            changes = GovernanceChange.objects.filter(tenant=request.tenant).order_by(
-                "-created_at"
-            )[:200]
+            changes = GovernanceChange.objects.filter(tenant=request.tenant)
+            if organization_id:
+                changes = changes.filter(organization_id=organization_id)
+            if change_types:
+                changes = changes.filter(change_type__in=change_types)
+            changes = changes.order_by("-created_at")[:200]
             return Response({"results": [serialize_change(c) for c in changes]})
 
     @extend_schema(

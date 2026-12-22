@@ -38,6 +38,8 @@ MANAGE_PERMISSION_BY_TYPE = {
     GovernanceChange.ChangeType.SENSITIVE_BOUNDARY: "organization.structure.manage",
     GovernanceChange.ChangeType.ASSIGNMENT_CREATE: "authorization.assignment.manage",
     GovernanceChange.ChangeType.DELEGATION_GRANT: "authorization.delegation.manage",
+    GovernanceChange.ChangeType.WORKFLOW_PUBLISH: "workflow.definition.manage",
+    GovernanceChange.ChangeType.WORKFLOW_ACTIVATE: "workflow.definition.manage",
 }
 
 
@@ -67,6 +69,52 @@ def _user_briefs(memberships) -> list[dict]:
 def build_preview(*, change_type, before, after, tenant) -> dict:
     before = before or {}
     after = after or {}
+    if change_type in {
+        GovernanceChange.ChangeType.WORKFLOW_PUBLISH,
+        GovernanceChange.ChangeType.WORKFLOW_ACTIVATE,
+    }:
+        from platform_core.workflow.models import WorkflowVersion
+
+        version = (
+            WorkflowVersion.objects.select_related("definition")
+            .filter(
+                id=after.get("version_id"),
+                tenant=tenant,
+                organization_id=after.get("organization_id"),
+            )
+            .first()
+        )
+        if version is None:
+            return {"workflow_version": None, "in_flight_instances_affected": 0}
+        active = (
+            WorkflowVersion.objects.filter(
+                definition=version.definition, status=WorkflowVersion.Status.ACTIVE
+            )
+            .exclude(pk=version.pk)
+            .first()
+        )
+        return {
+            "workflow_definition": {
+                "id": str(version.definition_id),
+                "code": version.definition.code,
+                "domain": version.definition.domain,
+                "transaction_type": version.definition.transaction_type,
+                "name": version.definition.name,
+            },
+            "workflow_version": {
+                "id": str(version.id),
+                "sequence": version.sequence,
+                "current_status": version.status,
+                "proposed_status": (
+                    "published"
+                    if change_type == GovernanceChange.ChangeType.WORKFLOW_PUBLISH
+                    else "active"
+                ),
+            },
+            "active_version_replaced": str(active.id) if active else None,
+            "in_flight_instances_affected": 0,
+            "simulation": after.get("simulation_evidence") or {},
+        }
     if change_type == GovernanceChange.ChangeType.ROLE_PERMISSIONS:
         old = set(before.get("permission_codes") or [])
         new = set(after.get("permission_codes") or [])
@@ -493,13 +541,19 @@ def apply_change(change: GovernanceChange, actor) -> dict:
                     actor,
                     "authorization.delegation_grant.governance_apply_failed",
                     None,
-                    {**result, "governance_change_id": str(change.id),
-                     "failure_reason": change.failure_reason},
+                    {
+                        **result,
+                        "governance_change_id": str(change.id),
+                        "failure_reason": change.failure_reason,
+                    },
                     "authorization.delegation_grant.governance_apply_failed",
                     "delegation_grant",
                     result["id"],
-                    {**result, "governance_change_id": str(change.id),
-                     "failure_reason": change.failure_reason},
+                    {
+                        **result,
+                        "governance_change_id": str(change.id),
+                        "failure_reason": change.failure_reason,
+                    },
                 )
                 return result
             _audit_and_outbox(
@@ -569,6 +623,36 @@ def apply_change(change: GovernanceChange, actor) -> dict:
                 "authorization.assignment.created",
                 "role_assignment",
                 assignment.id,
+                {**result, "governance_change_id": str(change.id)},
+            )
+            return result
+        if change.change_type in {
+            GovernanceChange.ChangeType.WORKFLOW_PUBLISH,
+            GovernanceChange.ChangeType.WORKFLOW_ACTIVATE,
+        }:
+            from platform_core.workflow.governance import (
+                WorkflowGovernanceError,
+                apply_workflow_governance_change,
+            )
+
+            try:
+                result = apply_workflow_governance_change(change=change, actor=actor)
+            except WorkflowGovernanceError as exc:
+                raise GovernanceError(exc.code, exc.message, exc.status) from exc
+            action = (
+                "workflow.version.published"
+                if change.change_type == GovernanceChange.ChangeType.WORKFLOW_PUBLISH
+                else "workflow.version.activated"
+            )
+            _audit_and_outbox(
+                change,
+                actor,
+                action,
+                result.get("before"),
+                {**result, "governance_change_id": str(change.id)},
+                action,
+                "workflow_version",
+                result["id"],
                 {**result, "governance_change_id": str(change.id)},
             )
             return result

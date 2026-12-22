@@ -25,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   { label: "Roles & assignments", href: "/authorization/roles", permission: "authorization.role.read" },
   { label: "Delegations", href: "/authorization/delegations", permission: "authorization.delegation.read" },
+  { label: "Workflows", href: "/workflows", permission: "workflow.definition.read" },
   { label: "Audit", permission: "audit.read", planned: true },
 ];
 

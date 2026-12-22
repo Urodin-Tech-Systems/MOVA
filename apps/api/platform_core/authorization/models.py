@@ -713,6 +713,8 @@ class GovernanceChange(models.Model):
         SENSITIVE_BOUNDARY = "sensitive_boundary", "Sensitive boundary"
         ASSIGNMENT_CREATE = "assignment_create", "Create assignment"
         DELEGATION_GRANT = "delegation_grant", "Delegation grant"
+        WORKFLOW_PUBLISH = "workflow_publish", "Publish workflow version"
+        WORKFLOW_ACTIVATE = "workflow_activate", "Activate workflow version"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

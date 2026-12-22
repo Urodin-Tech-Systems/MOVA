@@ -7,7 +7,7 @@ This roadmap follows [Architecture v2.1](../architecture/MOVA_Enterprise_System_
 | Phase | Scope | Exit condition | Status |
 |---|---|---|---|
 | 0 — Engineering foundation | Repository, CI, development environment, Django/Next.js foundation, PostgreSQL, tenant context, migrations, security baseline and engineering documentation | Reproducible development setup; CI and tenant-isolation foundation verified | **Implemented and verified** |
-| 1 — Platform Core | Tenant/org structure, identity, authorization, scopes, authority, delegation, workflow definitions, configuration governance, audit/events, documents, notifications and module controls | An organisation can manage its structure, access and operating configuration without ordinary policy changes requiring code changes | **In progress.** D1 and D2 are merged. D3.6b S1 and S2 are merged. D4 discovery is complete; D4.1 has not started. Remaining D3.6b and D5 work is outstanding. |
+| 1 — Platform Core | Tenant/org structure, identity, authorization, scopes, authority, delegation, workflow definitions, configuration governance, audit/events, documents, notifications and module controls | An organisation can manage its structure, access and operating configuration without ordinary policy changes requiring code changes | **In progress.** D1 and D2 are merged. D3.6b S1 and S2 are merged. D4.0 discovery and D4.1–D4.5 are implemented locally and uncommitted. Backend evidence: 320 SQLite unit/integration tests and 5 focused D4.4 API tests. Frontend evidence: 48 tests across 11 files, TypeScript and the Next.js production build passed. ESLint passed with no errors or warnings. Existing D4.1/D4.2 PostgreSQL evidence: 11 security tests. D4.4/D4.5 PostgreSQL/RLS verification, D4.6 hardening, remaining D3.6b and D5 work are outstanding. |
 | 2 — First consuming domains | Workflow execution, requests and procurement, with the Finance foundations needed for budget control, commitments and payment records | A controlled request-to-procure-to-pay lifecycle with approval, commitment, receipt, payment and reconciliation kept distinct | Planned |
 | 3 — Operational and financial domains | Procurement completion, Inventory/Stores, Finance completion, Projects & Grants, People & Workforce, Leave, Timesheets, Travel, Fleet, Assets and Logistics | Connected operational and financial records, project/grant costing and reporting | Planned |
 | 4 — Payroll and governance completion | Payroll, Governance/Compliance, advanced reporting and integrations | Payroll lifecycle and Finance-owned postings; jurisdiction-specific rules validated before use | Planned. Payroll is a later domain, not a prerequisite for People Operations or Timesheets. |
@@ -27,12 +27,12 @@ This roadmap follows [Architecture v2.1](../architecture/MOVA_Enterprise_System_
 | D3.6b S2 | Conversion activation and closure | Merged via PR #30 |
 | D3.6b S3–S6 | Remaining notification/deadline, evaluator and closeout work | Not part of current main; S3 work is preserved in a separate local checkout |
 | D4.0 | Workflow-definition discovery and implementation mapping | Complete |
-| D4.1 | Persistence and lifecycle foundation | Not started |
-| D4.2 | Typed schema and validation | Planned |
-| D4.3 | Deterministic simulation | Planned |
-| D4.4 | Governance integration and API | Planned |
-| D4.5 | Structured operator interface | Planned |
-| D4.6 | Hardening, verification and handover | Planned |
+| D4.1 | Persistence and lifecycle foundation | Implemented locally (uncommitted); covered by focused D4 tests, the current 320-test SQLite unit/integration suite and 11 combined D4.1/D4.2 PostgreSQL security tests |
+| D4.2 | Typed schema and validation | Implemented locally (uncommitted); 18 focused SQLite tests and 3 PostgreSQL schema-constraint/RLS tests passed; migration `0004` adds explicit schema-version storage |
+| D4.3 | Deterministic simulation | Implemented locally (uncommitted); 25 focused SQLite simulation tests and 66 combined D4.1–D4.3 tests passed; full SQLite unit/integration suite now 320 passed after D4.4 additions; existing 11 PostgreSQL security tests passed; no schema change |
+| D4.4 | Governance integration and API | Backend implemented locally (uncommitted); 5 focused SQLite API tests passed; PostgreSQL/RLS and concurrency verification remains for D4.6 |
+| D4.5 | Structured operator interface | Implemented locally (uncommitted); 48 frontend tests, TypeScript and Next.js production build passed; ESLint passed with no errors or warnings |
+| D4.6 | Hardening | In progress; restricted-role PostgreSQL security, fresh/upgrade migrations and full backend regression passed. D4.4 PostgreSQL API-path verification and independent review remain |
 | D5 | Module availability, entitlement and organisation activation | Planned |
 
 ## D4 — Workflow Definitions
@@ -76,9 +76,11 @@ Withdrawal clears the active designation and permanently retires that version. A
 
 D4 is being developed in the isolated worktree:
 
-- C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions
+- Path: C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions
 - Branch: feat/1.2-d4-workflow-definitions
 - Base: d6025ea22a4fda225f54378fda929e10e6995a5f
+
+D4.1, D4.2, D4.3 and the D4.4 backend governance/API implementation are present as uncommitted local changes in this worktree. SQLite/functional checks passed (320 unit/integration tests, including 25 focused D4.3 simulation tests and 5 focused D4.4 API tests). The existing D4.1/D4.2 PostgreSQL security suite passed 11 raw `mova_app` FORCE RLS/trigger/constraint tests; D4.4-specific PostgreSQL/RLS and concurrency verification has not run. Independent FCC QA has not been performed. D4.5 UI and D4.6 hardening remain. All implemented work is local, not merged.
 
 The separate C:\Users\fortu\UTS\Projects\MOVA checkout contains uncommitted D3.6b work. It is not part of this worktree and must remain untouched. D3.6b S3–S6 are not included in the current D4 base. Any later integration must account for the migration numbers already used by the D4 branch.
 

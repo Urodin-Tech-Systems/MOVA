@@ -50,6 +50,19 @@ from platform_core.api.unit_assignments import (
 from platform_core.api.unit_assignments import (
     AssignmentListCreateView as UnitAssignmentListCreateView,
 )
+from platform_core.workflow.api import (
+    DefinitionDetailView,
+    DefinitionListCreateView,
+    VersionActivateView,
+    VersionDetailView,
+    VersionHistoryView,
+    VersionListCreateView,
+    VersionPublishView,
+    VersionRetireView,
+    VersionSimulateView,
+    VersionValidateView,
+    VersionWithdrawView,
+)
 
 urlpatterns = [
     path("health/live", HealthLiveView.as_view(), name="health-live"),
@@ -60,6 +73,57 @@ urlpatterns = [
     path("context", ContextView.as_view(), name="context"),
     path("organization/profile", OrganizationProfileView.as_view(), name="organization-profile"),
     path("permissions", PermissionCatalogView.as_view(), name="permission-catalog"),
+    path("workflows", DefinitionListCreateView.as_view(), name="workflow-definition-list-create"),
+    path(
+        "workflows/<uuid:definition_id>",
+        DefinitionDetailView.as_view(),
+        name="workflow-definition-detail",
+    ),
+    path(
+        "workflows/<uuid:definition_id>/versions",
+        VersionListCreateView.as_view(),
+        name="workflow-version-list-create",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>",
+        VersionDetailView.as_view(),
+        name="workflow-version-detail",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/validate",
+        VersionValidateView.as_view(),
+        name="workflow-version-validate",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/simulate",
+        VersionSimulateView.as_view(),
+        name="workflow-version-simulate",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/publish",
+        VersionPublishView.as_view(),
+        name="workflow-version-publish",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/activate",
+        VersionActivateView.as_view(),
+        name="workflow-version-activate",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/retire",
+        VersionRetireView.as_view(),
+        name="workflow-version-retire",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/withdraw",
+        VersionWithdrawView.as_view(),
+        name="workflow-version-withdraw",
+    ),
+    path(
+        "workflow-versions/<uuid:version_id>/history",
+        VersionHistoryView.as_view(),
+        name="workflow-version-history",
+    ),
     path("roles", RoleListCreateView.as_view(), name="role-list-create"),
     path("roles/<uuid:role_id>", RoleDetailView.as_view(), name="role-detail"),
     path("roles/<uuid:role_id>/archive", RoleArchiveView.as_view(), name="role-archive"),

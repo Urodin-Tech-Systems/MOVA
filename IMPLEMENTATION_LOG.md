@@ -1120,3 +1120,249 @@ The D4 worktree remains on feat/1.2-d4-workflow-definitions at base d6025ea. The
 Documentation was refreshed in the D4 worktree: the root README now explains the product, current implementation, architecture, evidence and development setup in first-person project language; PROJECT_STATUS and ROADMAP distinguish merged work from the separate D3.6b checkout and the unstarted D4.1 slice; the documentation and architecture indexes identify the current sources; the D4 plan, scope decisions, implementation map and build tasks now use consistent terminology and reflect the agreed resolver, governance, effective-date, withdrawal and simulation boundaries; CHANGELOG reflects the merged baseline. Accepted ADRs and Architecture v2.1 were not changed. Historical implementation entries were retained.
 
 This was a documentation-only change. No application code, migrations or tests were changed or run. Git status was checked: the tracked changes are documentation files and the five D4 planning/task documents remain untracked for review. No commit, push, PR, merge or deployment was performed as part of this refresh.
+
+
+## 2026-12-20 — D4.1 workflow persistence and lifecycle foundation (local, uncommitted)
+
+Implemented D4.1 only in the isolated D4 worktree on branch `feat/1.2-d4-workflow-definitions` (base `d6025ea`). No API endpoints, URLs, schema validation, simulation, governance extension, resolver, execution records or UI were added. No unrelated behaviour was changed.
+
+### Changes
+
+- Added `platform_core.workflow` and registered it in `config/settings/base.py` (no URL additions).
+- Added `WorkflowDefinition` with immutable tenant/organisation ownership, stable `code`/`domain`/`transaction_type` matcher, `name`/`description`, `status` (`active`/`archived`), optimistic `version` and timestamps. Constraints: unique code per `(tenant, organization)`, positive version, valid status choices.
+- Added `WorkflowVersion` with immutable tenant/organisation/definition ownership, `sequence`, JSON object `configuration`, lifecycle `status` (`draft`, `validated`, `published`, `active`, `retired`), publication/activation/retirement actor and timestamp evidence, optimistic `version` and timestamps. Constraints: unique sequence per definition, partial unique index allowing at most one `active` version per definition, positive sequence/version, lifecycle timestamp consistency, activation-requires-publication and actor/timestamp consistency. Model `clean()` validates cross-tenant/cross-organisation ownership and object-shaped configuration.
+- Added model save/delete guards for ownership immutability, lifecycle transition order, published content/publication evidence immutability, one-way activation/retirement evidence and terminal retired versions (including no delete for published/active/retired rows).
+- Added workflow migrations:
+  - `0001_initial.py`: models, indexes and database constraints.
+  - `0002_rls_policies.py` (PostgreSQL-only): `ENABLE` + `FORCE ROW LEVEL SECURITY` on both tables with strict tenant and organisation context (`mova_current_tenant()` and `mova_current_organization()`), matching `USING`/`WITH CHECK`, plus guarded `mova_app` table grants. Missing context fails closed.
+  - `0003_lifecycle_guards.py` (PostgreSQL-only): triggers for immutable definition ownership, immutable version ownership, published content/evidence immutability, retired terminality/non-reactivation, lifecycle transitions and deletion protection; actor FKs remain nullable for `ON DELETE SET NULL` while timestamps persist.
+- Registered only `workflow.definition.read` (module `workflow`, non-sensitive, organisation-required, inherited classification `read`) and `workflow.definition.manage` (module `workflow`, sensitive, organisation-required, inheritance `none`). Added matching action-code constants only; authorization evaluator semantics were unchanged.
+- Added `authorization/0018_seed_workflow_definition_permissions.py`, idempotently seeding both permissions and granting them only to existing system owner/admin roles.
+- Added focused SQLite tests in `tests/integration/test_d4_1_workflow_persistence.py` covering model fields, ownership validation/immutability, code and sequence uniqueness, active-version uniqueness, metadata constraints, lifecycle transitions, publication/activation/retirement metadata immutability, retired non-reactivation, deletion protection, permission registry/seed and migration idempotency.
+- Added `tests/security/test_d4_1_workflow_rls.py` (gated by `RUN_RLS_INTEGRATION=1` plus `DATABASE_URL`/`MIGRATION_DATABASE_URL`) with raw PostgreSQL checks for FORCE RLS, missing-context fail-closed behaviour, `WITH CHECK`, definition/version triggers, active-version uniqueness and concurrent activation.
+
+### Verification executed (implementer)
+
+- `uv run python -m pytest tests/integration/test_d4_1_workflow_persistence.py -q` — **16 passed** (SQLite in-memory test database).
+- `uv run python -m pytest tests/unit tests/integration -q` — **265 passed** (SQLite functional evidence only).
+- `uv run python -m pytest tests/security -q` — **28 skipped**, including `tests/security/test_d4_1_workflow_rls.py`; no PostgreSQL security test ran in this environment.
+- `uv run python -m ruff check apps/api tests` — All checks passed.
+- `uv run python apps/api/manage.py check` — System check identified no issues (0 silenced).
+- `uv run python apps/api/manage.py makemigrations --check --dry-run` — No changes detected.
+
+### PostgreSQL validation limitation
+
+PostgreSQL runtime validation was **not** executed. `docker version` could not connect to `npipe:////./pipe/dockerDesktopLinuxEngine` (daemon unavailable), no `.env` exists in the worktree, `DATABASE_URL` and `MIGRATION_DATABASE_URL` are unset, and `manage.py validation_env status` failed with `CommandError: MIGRATION_DATABASE_URL (or MOVA_VALIDATION_ADMIN_DATABASE_URL) is required.` Therefore the PostgreSQL-only RLS/trigger migrations and the gated raw-role test module remain unexecuted and unverified against PostgreSQL; SQLite passes are not RLS, trigger or concurrency evidence. Independent FCC QA was not spawned under the task instruction that the implementer must not delegate; results above are implementer-run only.
+
+### Git and release state
+
+All D4.1 changes remain uncommitted in `C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions`. The separate D3.6b checkout was not modified. No commit, push, PR, merge, deployment, production/database provider operation or independent QA run was performed.
+
+
+### Documentation delivery addendum (2026-12-20)
+
+The D4.1 documentation was expanded to follow the documentation structure and evidence discipline used in the completed OpsPilot delivery. The aim is to make the product and engineering work easier to assess and maintain without turning the writing into generic corporate language.
+
+Updated the root README and documentation home; expanded the architecture overview to distinguish current Platform Core implementation from the target architecture; expanded tenant-isolation guidance to describe the D4.1 RLS and lifecycle controls with the outstanding PostgreSQL verification boundary; and expanded the testing strategy with the exact D4.1 evidence and required PostgreSQL follow-up. Added an operations documentation landing page and a D4.1 persistence/lifecycle technical note covering the models, constraints, triggers, permissions, migrations, scope exclusions and verification evidence.
+
+The D4.1 implementation itself was not changed during this documentation pass. The accepted architecture and ADRs were not rewritten. Existing Project Status, Roadmap and implementation history remain the source for current delivery position and dated evidence. The D4.1 technical note records that the partial unique constraint enforces at most one active version per definition; it does not require every definition to have an active version before publication.
+
+This documentation pass does not change the D4.1 verification status: PostgreSQL RLS, trigger and concurrency behaviour remain unverified in the current environment. No new tests were run as part of the documentation pass. No commit, push, PR, merge or deployment was performed.
+
+
+## 2026-12-20 - D4.1 PostgreSQL gate and D4.2 typed workflow schema and validation (local, uncommitted)
+
+This entry supersedes the earlier D4.1 statement that PostgreSQL runtime verification remained outstanding. Both D4.1 and D4.2 changes remain uncommitted in the isolated D4 worktree `C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions` on `feat/1.2-d4-workflow-definitions` (base `d6025ea`). The separate D3.6b checkout was not accessed or modified. No commit, push, PR, merge, deployment, production access or Docker volume/local-data reset occurred.
+
+### D4.1 PostgreSQL gate
+
+- Corrected `workflow/0003_lifecycle_guards.py` to use psycopg-compatible doubled percent placeholders in the lifecycle-transition trigger error message; the migration previously failed only on PostgreSQL.
+- Used the existing disposable PostgreSQL validation database `mova_validation_d41` with migration applied by the migrator role and runtime checks executed by the restricted `mova_app` role through raw psycopg. Docker Desktop's existing `mova-db-1` container and its data volume were not reset or recreated.
+- `uv run python -m pytest tests/security/test_d4_1_workflow_rls.py -q` with `RUN_RLS_INTEGRATION=1`, `DATABASE_URL` as `mova_app` and `MIGRATION_DATABASE_URL` as migrator: **7 passed** after the trigger fix. Coverage: FORCE RLS flags, tenant/organization visibility and missing-context fail-closed behaviour, `WITH CHECK` cross-tenant/cross-organization insert denial, definition code and active-version uniqueness, ownership trigger, published immutability/retired non-reactivation/deletion triggers and concurrent activation exactly one winner. The disposable migration was also rolled back and reapplied at the D4.1 gate.
+
+### D4.2 implementation
+
+- Added `apps/api/platform_core/workflow/validation.py`: deterministic, side-effect-free validator and `ValidationResult`/`ValidationIssue` contract for schema version 1. Covers document/stage/group strict fields, ordered stages, parallel approval groups and explicit quorum rules with bounds/contradictions, typed supported resolvers (`unit_manager` with boolean ancestor fallback, `requester_manager`, non-monetary `role_holder`, `functional_lead`), deferred rejection of `authority_holder`/`budget_holder`, unknown-field/type rejection, stable identifiers and duplicate rejection, typed namespaced condition operands/operators/values with composite depth/branch/node limits, explicit backward-only `return_to_stage_id` reference validation, resubmission rules, declared SLA ordering/bounds and policy flags, plus 64 KiB/depth/node/serialization limits. It performs no DB/resolver calls and creates no records or side effects.
+- Added `apps/api/platform_core/workflow/migrations/0004_workflow_schema_version.py`: nullable derived `WorkflowVersion.schema_version` storage column, backfill from existing JSON configuration where a positive integer `schema_version` exists, `ck_wfversion_schema_version_positive` and `ck_wfversion_validated_requires_schema_version` constraints, and PostgreSQL trigger `trg_wfversion_schema_version_immutable` blocking schema-version changes after publication/activation/retirement. Existing D4.1 FORCE RLS and lifecycle/ownership triggers remain unchanged.
+- Updated `apps/api/platform_core/workflow/models.py`: `schema_version` field synced from `configuration` on save/clean with direct-change rejection; `clean()` and `save()` reject invalid configurations for `validated`, `published` and `active` statuses before any write; published/active immutability includes the stored schema version; drafts may hold invalid configuration for editing. Validation failure raises Django `ValidationError` containing stable issue paths, codes and messages. No RLS, lifecycle, permission or active-version uniqueness semantics were weakened.
+- Added `tests/integration/test_d4_2_workflow_validation.py`: 18 focused tests covering valid minimal/sequential/parallel configurations, quorum boundaries/contradictions/capacity, every supported and deferred/unsupported resolver, valid/invalid typed guards, unknown/missing fields and types, identifiers/duplicates, references/outcomes/resubmission/SLA/policy, configuration limits, deterministic errors and input immutability, schema-version persistence/constraints, invalid-to-validated blocking, lifecycle immutability, side-effect-free/no-query validation and tenant/organization ownership separation on SQLite.
+- Added `tests/security/test_d4_2_workflow_schema_constraints.py`: gated PostgreSQL raw-`mova_app` tests for schema-version column presence and RLS isolation, positive/required schema-version constraints for validated versions, and schema-version immutability after publication/activation/retirement.
+- Updated D4.1 test fixtures to a valid minimal configuration and updated D4.1 PostgreSQL seed SQL for the explicit schema-version column.
+
+### Verification executed (implementer, 20 December 2026)
+
+- `uv run python -m pytest tests/integration/test_d4_1_workflow_persistence.py tests/integration/test_d4_2_workflow_validation.py -q` (SQLite in-memory): **34 passed** (16 D4.1 + 18 D4.2 focused tests).
+- `uv run python -m pytest tests/unit tests/integration -q` (SQLite functional evidence only): **283 passed**.
+- `uv run python -m pytest tests/security -q` (default SQLite settings, gated PostgreSQL tests skipped): **29 skipped**; no PostgreSQL security test ran in that invocation. Skipped tests are not counted as passes.
+- `uv run python -m ruff check apps/api tests`: **All checks passed**.
+- `uv run python apps/api/manage.py check`: **System check identified no issues (0 silenced)**.
+- `uv run python apps/api/manage.py makemigrations --check --dry-run`: **No changes detected**.
+- Disposable PostgreSQL `mova_validation_d41`, `DJANGO_SETTINGS_MODULE=config.settings.migrate`, `uv run python apps/api/manage.py migrate workflow`: **workflow.0004_workflow_schema_version applied OK**.
+- Disposable PostgreSQL rollback/reapply: `migrate workflow 0003` then `migrate workflow 0004` both **OK**, confirming migration reversibility.
+- Disposable PostgreSQL security suite with `RUN_RLS_INTEGRATION=1`, `DATABASE_URL` as restricted `mova_app`, `MIGRATION_DATABASE_URL` as migrator: `uv run python -m pytest tests/security/test_d4_1_workflow_rls.py tests/security/test_d4_2_workflow_schema_constraints.py -q`: **10 passed** (7 D4.1 + 3 D4.2), including after rollback/reapply; **10 passed**.
+
+### Documentation and boundaries
+
+- Added `docs/implementation/D4.2-TYPED-SCHEMA-AND-VALIDATION.md`; updated D4.1 note, `PROJECT_STATUS.md`, `docs/implementation/ROADMAP.md` and related current-status overview/security/testing documentation with actual evidence. No accepted ADR or Architecture v2.1 decision was changed; no new permission, API, API route, frontend, simulation, governance publication/activation, workflow execution, task/inbox, timer/reminder/escalation worker, notification or domain transaction code was added.
+- Independent FCC QA and independent re-verification were **not performed**; results are implementer-run evidence only. D4.3–D4.6 remain planned. All D4.1/D4.2 changes remain uncommitted.
+
+
+## 2026-12-20 - D4.1/D4.2 persistence review corrections (local, uncommitted)
+
+A focused review after the initial D4.1/D4.2 verification identified creation-time gaps not covered by the original suite: model saves could accept inconsistent tenant/organization/definition ownership, versions could be inserted directly into later lifecycle states, and partial configuration saves could leave the derived schema-version column stale.
+
+Corrections:
+- Definition saves now validate organization-to-tenant ownership; version saves verify tenant, organization and parent-definition consistency.
+- Workflow versions must be created as drafts without publication, activation or retirement evidence. Later state changes continue through the existing lifecycle transition rules.
+- Configuration saves that use update_fields now persist the derived schema_version column alongside the configuration.
+- Added PostgreSQL migration workflow.0005_insert_and_ownership_guards to enforce definition organization/tenant consistency and version parent/organization consistency on insert, and to reject non-draft version inserts. Existing applied migrations were not rewritten.
+- Added regression tests for model-save bypasses, update_fields synchronization and PostgreSQL trigger enforcement using the migrator role so the checks do not depend on RLS.
+
+The initial focused run exposed an over-broad call to model clean() during updates; this was removed to preserve the established draft-editing contract while retaining explicit ownership checks and the existing D4.2 validation gate. The corrected focused suite subsequently passed 41 tests. PostgreSQL migration 0005 applied successfully and the existing D4.1/D4.2 PostgreSQL security suite passed 10 tests before the additional trigger-specific assertions were added. Full regression and final PostgreSQL re-verification remain pending.
+
+
+## 2026-12-20 - D4.1/D4.2 review correction verification closeout (local, uncommitted)
+
+- Added model-level tenant/organization/definition consistency checks on workflow saves.
+- Added draft-only creation rules with no lifecycle evidence, enforced by Django and PostgreSQL insert triggers in workflow migration 0005.
+- Corrected partial configuration saves so update_fields including configuration also persist the derived schema_version.
+- Added regression coverage for the reproduced model-save bypasses, schema-version synchronization and raw PostgreSQL insert-trigger enforcement.
+- Focused D4.1/D4.2 integration tests: **41 passed**.
+- Complete unit/integration suite: **290 passed**.
+- PostgreSQL D4.1/D4.2 security suite: **11 passed** using the disposable mova_validation_d41 database, including the new trigger-specific tests.
+- Migration workflow.0005_insert_and_ownership_guards applied successfully to that disposable database.
+- Ruff, Django system check, makemigrations --check --dry-run and git diff --check passed.
+- A fresh empty-database migration-chain run was attempted but could not be created: the configured validation migrator role does not have CREATEDB permission. No existing database or Docker volume was reset or modified for this attempt.
+- Independent FCC QA remains outstanding. All changes remain local and uncommitted; no push, PR, merge or deployment occurred.
+
+
+## 2026-12-20 — D4.3 deterministic workflow simulation (local, uncommitted)
+
+Implemented D4.3 only in the isolated D4 worktree `C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions` on branch `feat/1.2-d4-workflow-definitions` (base `d6025ea`). D4.1/D4.2 work was preserved. The separate D3.6b checkout was not accessed or modified. No commit, push, PR, merge, release, deployment, production access or Docker volume/local-data reset occurred.
+
+### Implementation
+
+- Added `apps/api/platform_core/workflow/resolvers.py`: read-only resolver adapters for `unit_manager` (active manager → acting manager → deputy manager tiers on the transaction unit, optional effective-dated ancestor fallback via `placement_at(as_of)` with cycle-safe 1000-step bound), `requester_manager` (active solid reporting line only), non-monetary `role_holder` (active organisation role then tenant-wide role, active assignment/membership/effective window, tenant or matching-organisation scope) and `functional_lead` (active functional-lead unit assignment). Resolved approvers must be active users with active tenant and organisation memberships. Results are deterministic, sorted by user ID, contain minimal approver data and distinguish `resolved`, `no_match`, `ambiguous`, `insufficient_context`, `unsupported`, `invalid` and `not_evaluated`. Deferred `authority_holder`/`budget_holder` and unsupported resolvers are never substituted. Naive `as_of` is rejected.
+- Added `apps/api/platform_core/workflow/simulation.py`: `SimulationInput`, `RequesterContext`, `TransactionContext`, `SimulationResult`, `StageResult`, `GroupResult`, `QuorumResult`, `ConditionResult` and `SimulationIssue` contracts plus `simulate_workflow`. Validation runs configuration first (zero database queries on invalid configuration), then scalar/type context checks, persisted tenant/organisation/definition/version/requester membership checks and snapshot consistency (schema version, version sequence, configuration and persisted schema version). Evaluation covers ordered stages, parallel approval groups, group/stage conditions with typed operands, `any`/`all`/`count`/`percentage` quorum, rejection and return-for-correction paths, return-to-stage/return-to-requester, resubmission limits/comment warnings, unknown decision/stage warnings and declarative SLA/policy passthrough. Output is structured, JSON-safe, field-addressed and stable-coded; unmentioned resolved approvers default to synthetic approve decisions reported separately from explicit decisions.
+- Simulation is deterministic and read-only: no random IDs, wall-clock reads, network calls, instances, tasks, inbox records, assignments, business transactions, audit/governance records, outbox events, notifications, timers or jobs. It is tenant/organisation scoped and does not mutate input configuration.
+- Added `tests/integration/test_d4_3_workflow_simulation.py` with 25 focused SQLite tests covering sequential workflows and determinism; SLA/policy passthrough; parallel group quorums and rejection precedence; approver quorum boundaries; stage/group conditions and skipped groups; composite guards/missing operands; rejection/return/resubmission exhaustion/requester return; `unit_manager` exact/ancestor/no-fallback/ambiguous/acting/deputy/ambiguous-ancestor cases; `requester_manager` no-match/ambiguity/dotted-line exclusion/effective dates; `role_holder` organisation and tenant roles, archived role, expired assignment, missing role and scope restrictions; `functional_lead`; deferred/unsupported resolvers; invalid configuration with zero queries/no writes; missing/invalid/mismatched context; tenant/organisation isolation; read-only side-effect absence and input immutability; result structure, warnings/errors and JSON serialization; unknown approvers; inactive/non-member approvers; invalid resolver definitions/type validation; composite condition precedence; group condition missing operand; and naive `as_of` rejection.
+- Added `docs/implementation/D4.3-DETERMINISTIC-WORKFLOW-SIMULATION.md`; updated `PROJECT_STATUS.md`, `IMPLEMENTATION_LOG.md`, `docs/implementation/ROADMAP.md`, D4 planning/decision/map documents and current architecture/security/testing/overview documentation with D4.3 scope and actual evidence. No accepted ADR or Architecture v2.1 decision was changed.
+- D4.3 adds no migration, schema change, permission, API endpoint, URL or frontend change.
+
+### Verification executed (implementer, 20 December 2026)
+
+- `uv run python -m pytest tests/integration/test_d4_3_workflow_simulation.py -q` (SQLite in-memory): **25 passed**.
+- `uv run python -m pytest tests/integration/test_d4_1_workflow_persistence.py tests/integration/test_d4_2_workflow_validation.py tests/integration/test_d4_3_workflow_simulation.py -q` (SQLite): **66 passed** (41 D4.1/D4.2 + 25 D4.3).
+- `uv run python -m pytest tests/unit tests/integration -q` (SQLite functional evidence only): **315 passed**.
+- `uv run python -m ruff check apps/api tests`: **All checks passed**.
+- `uv run python apps/api/manage.py check`: **System check identified no issues (0 silenced)**.
+- `uv run python apps/api/manage.py makemigrations --check --dry-run`: **No changes detected**.
+- `git diff --check`: no whitespace errors reported (CRLF normalization warnings only).
+- Disposable PostgreSQL `mova_validation_d41`, `RUN_RLS_INTEGRATION=1`, `DATABASE_URL` as restricted `mova_app`, `MIGRATION_DATABASE_URL` as migrator: `uv run python -m pytest tests/security/test_d4_1_workflow_rls.py tests/security/test_d4_2_workflow_schema_constraints.py -q`: **11 passed** (existing D4.1/D4.2 raw-role RLS/constraint/trigger tests). D4.3 adds no schema/migration and its simulation tests ran on SQLite only; SQLite results are not PostgreSQL RLS evidence.
+
+### Boundaries and outstanding items
+
+- Independent FCC QA / independent re-verification was not performed; all results are implementer-run.
+- Fresh empty-database migration-chain verification remains outstanding because the configured validation migrator role lacks `CREATEDB` permission; D4.3 adds no migration.
+- D4.4–D4.6 (governance/API, operator UI, hardening) remain planned. Workflow execution, instances, tasks, inboxes, transaction snapshots, timers, SLA execution, reminders, escalation workers, notifications, GovernanceChange publication/activation and business transactions remain outside D4.3.
+- All D4.1/D4.2/D4.3 changes remain local and uncommitted.
+
+
+## 2026-12-20 — D4.4 workflow governance and API (local, uncommitted)
+
+Implemented the D4.4 backend slice in the isolated worktree `C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions` on `feat/1.2-d4-workflow-definitions`. D4.1–D4.3 code was preserved. The separate D3.6b checkout was not modified. No commit, push, PR, merge, release, deployment, production access or Docker volume/local-data reset occurred.
+
+### Implementation
+
+- Extended `GovernanceChange.ChangeType` with `workflow_publish` and `workflow_activate`; added migration `authorization.0019_d4_workflow_governance` to record the expanded choices. Reused the existing GovernanceChange maker/checker and explicit-apply routes; no new permission codes or second governance mechanism were introduced.
+- Added organisation-scoped DRF APIs for workflow definition list/create/detail/update, version list/create/detail/edit, validation, simulation, publication/activation proposals, retirement, active withdrawal and version/governance history. All reads require `workflow.definition.read`; mutations require direct `workflow.definition.manage` authority. Tenant and organisation context come from the authenticated request context, and every object lookup is scoped to that context.
+- Definition/version writes use optimistic concurrency. A definition allows one open draft/validated version. New versions copy the active version, latest published version or latest retained version so a withdrawn workflow can be restored as a new draft.
+- Publication and activation proposals require a reason, effective date, expected definition/version values and a server-run D4.3 simulation. Invalid, blocked or incomplete simulations cannot be proposed. The stored impact preview contains a sanitised stage/group/resolver summary and configuration/input hashes; it does not persist approver IDs or email addresses. The standalone simulation endpoint performs no writes.
+- The existing maker/checker flow enforces maker/checker separation. Future-effective proposals remain approved but unapplied until an authorised user explicitly applies them after their effective date. Application locks the definition before the target version, checks both concurrency values and the expected active-version identity, then publishes or switches the active version transactionally. Replacing an active version retires the old version and activates the new version in the same transaction.
+- Added Tier-1 retirement for draft/validated versions and explicit active-version withdrawal, each requiring direct management authority, an expected version and a reason. Both write audit/outbox evidence transactionally. A published but inactive version cannot be retired through this safety path. A retired version is terminal; restoration creates a new draft from the last retained configuration.
+- Added `tests/integration/test_d4_4_workflow_api.py` with five focused SQLite API tests covering organisation scoping, read/manage permissions, maker/checker separation, future-effective approval/application, simulation evidence, active-version replacement, Tier-1 withdrawal, refusal to Tier-1-retire a published inactive version and restoration from retained configuration. Malformed simulation decisions are rejected as request validation errors.
+- Added `docs/implementation/D4.4-GOVERNANCE-AND-API.md`; updated the D4 plan, Project Status and roadmap. No accepted ADR or Architecture v2.1 decision was changed. D4.5 frontend work has not started. No workflow runtime, task, inbox, timer, reminder, escalation, notification or domain transaction capability was added.
+
+### Verification executed (implementer, 20 December 2026)
+
+- `uv run python -m pytest tests/integration/test_d4_4_workflow_api.py -q` (SQLite in-memory): **5 passed** after the final D4.4 code changes.
+- `uv run python -m pytest tests/unit tests/integration -q` (SQLite functional evidence only): **320 passed in 47.37s** after the final D4.4 lock-order, input-validation and timezone-validation changes.
+- `uv run python -m ruff check apps/api tests`: **All checks passed**.
+- `uv run python apps/api/manage.py check`: **No issues (0 silenced)**.
+- `uv run python apps/api/manage.py makemigrations --check --dry-run`: **No changes detected** after creating `authorization.0019_d4_workflow_governance`.
+- `uv run python apps/api/manage.py spectacular --validate --file NUL --settings=config.settings.test`: **0 errors, 1 existing warning** for the duplicate delegation-grants GET operation ID; no workflow API schema errors or operation-ID collisions remain.
+- `git diff --check`: no whitespace errors; only existing CRLF normalization notices were reported.
+- D4.4 PostgreSQL FORCE RLS, restricted-role API/service, migration-upgrade and concurrent-governance verification has **not** been run. The earlier 11-test D4.1/D4.2 PostgreSQL suite is not D4.4 evidence. No PostgreSQL migration `0019` application is claimed.
+
+### Boundaries
+
+- Independent FCC QA / independent re-verification has not been performed.
+- D4.5 operator UI and D4.6 hardening remain. D4.4 backend implementation is locally verified but not ready for merge until PostgreSQL/RLS/concurrency verification, independent review and migration-chain closeout.
+- All D4.1–D4.4 changes remain local and uncommitted. No external or production action was taken.
+
+
+## 2026-12-20 — D4.5 operator interface (local, uncommitted)
+
+Implemented the D4.5 Next.js operator interface in the isolated D4 worktree. The separate D3.6b checkout was not changed. No commit, push, PR, merge, release or deployment occurred.
+
+### Implementation
+
+- Added a permission-aware Workflows navigation item and the organisation-context page at `/workflows`.
+- Added a typed same-origin frontend API client for workflow definitions, versions, validation, simulation, governance proposals, version history, retirement/withdrawal and governance queue actions.
+- Added definition listing and creation; version selection; structured stage and approval-group editor; supported resolver and quorum controls; optional typed guard JSON; save and validation feedback; simulation using synthetic transaction attributes; governance proposal submission; impact-preview review; maker/checker queue actions; version history; and direct-authorised retirement/withdrawal controls.
+- The editor does not offer unsupported authority/budget resolver types, executable expressions or workflow runtime features. Published/active versions are read-only. The backend remains the authority for permissions, organisation scope, maker-checker separation and effective dates.
+- Governance queue results are filtered to the selected organisation. The exact input used for a displayed simulation is retained and submitted with the publication/activation proposal so the preview and proposal evidence use the same simulation context.
+- Added `apps/web/app/workflows/page.test.tsx` with permission-denial, read/manage presentation and workflow editor rendering coverage.
+- Added `docs/implementation/D4.5-OPERATOR-INTERFACE.md` and updated the D4 implementation plan, Project Status and roadmap.
+
+### Verification executed (implementer, 20 December 2026)
+
+- `npm run test -- --run` in `apps/web`: **48 passed across 11 files**.
+- `npm run typecheck`: **passed**.
+- `npm run lint`: **0 errors**; an unnecessary hook-dependency warning was addressed in the final adjustment. A final lint rerun is still required.
+- Production build: the first attempt using a temporary junction to dependencies in the other checkout failed because Turbopack refused to resolve Next.js outside the D4 workspace root. The junction was removed and a lockfile-based `npm ci` was started inside the D4 worktree; it had not completed at the time of this log entry. No package manifest or lockfile change was intended. The production build remains unverified.
+- Independent FCC QA has not been performed.
+
+### Boundaries and remaining work
+
+- D4.5 is implemented locally but not ready for merge until final lint/build verification and independent review.
+- D4.6 remains for D4.4/D4.5 PostgreSQL RLS and restricted-role verification, migration-upgrade/fresh-chain testing, concurrency checks, independent review and closeout.
+- All D4.1–D4.5 changes remain local and uncommitted. No production or external provider action was taken.
+
+
+### D4.5 final frontend verification addendum — 20 December 2026
+
+After provisioning dependencies inside the D4 worktree with `npm ci` (450 packages; lockfile unchanged), the final checks completed:
+
+- `npm run lint`: **passed with no errors or warnings**.
+- `npm run typecheck`: **passed**.
+- `npm run test -- --run`: **48 passed across 11 files**.
+- `npm run build`: **passed**; Next.js compiled, completed TypeScript checks, collected page data and finished the production build.
+
+D4.5 remains local and uncommitted. D4.4/D4.5 PostgreSQL/RLS and restricted-role verification, migration-upgrade/concurrency checks, and independent FCC QA remain for D4.6.
+
+
+## 2026-12-20 ? D4.6 hardening verification (local, uncommitted)
+
+Continued D4.6 in the isolated D4 worktree `C:\Users\fortu\UTS\Projects\MOVA-d4-workflow-definitions` on `feat/1.2-d4-workflow-definitions`. The separate D3.6b checkout was not modified. No commit, push, PR, merge, release or deployment occurred.
+
+### PostgreSQL and migration checks
+
+- Created disposable database `mova_validation_d4hardening` on the existing local PostgreSQL container. Applied current migrations as migrator, provisioned the restricted runtime role for the validation harness and seeded validation fixtures. Ran the D4.1/D4.2 PostgreSQL security suite with `DATABASE_URL` as `mova_app` and `MIGRATION_DATABASE_URL` as migrator: **11 passed**. Coverage includes FORCE RLS, tenant/organisation isolation and missing-context fail-closed behaviour, cross-scope `WITH CHECK` denial, ownership/lifecycle/schema guards, uniqueness and concurrent activation with exactly one winner.
+- Created separate disposable database `mova_validation_d4upgrade`. Applied the full migration chain from empty, rolled authorization back to pre-D4 migration `0017`, then reapplied `authorization.0018_seed_workflow_definition_permissions` and `authorization.0019_d4_workflow_governance`: **all operations passed**.
+- Both validation databases were disposable and separate from the persistent development database. No Docker volume or local application data was reset.
+
+### Regression and static checks
+
+- `uv run pytest tests/unit tests/integration -q`: **320 passed in 57.37s** (SQLite functional regression; not PostgreSQL evidence).
+- `uv run ruff check apps/api tests`: **passed**.
+- `uv run python apps/api/manage.py check`: **0 issues**.
+- `uv run python apps/api/manage.py makemigrations --check --dry-run`: **No changes detected**.
+- The PostgreSQL suite includes a two-connection concurrent activation race. Exactly one activation succeeds and one active version remains.
+
+### Remaining D4.6 work
+
+- A dedicated PostgreSQL-backed run of the D4.4 HTTP API/governance test suite using the restricted runtime role remains open. The five focused D4.4 API tests and 320-test regression are SQLite evidence.
+- Independent FCC no-edit review and independent re-verification remain open. Implementer-run tests are not described as independent QA.
+- Browser-level end-to-end review remains open; the production build is not a browser journey test.
+- No commit, push, PR, merge, deployment or production operation was performed. D4 changes remain local and uncommitted; the D3.6b checkout and persistent Docker volumes were preserved.

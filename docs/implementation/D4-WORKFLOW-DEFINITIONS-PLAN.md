@@ -1,7 +1,7 @@
 # D4 — Workflow Definitions
 
-**Date:** 19 December 2026
-**Current position:** D4.0 discovery and design are complete. D4.1 has not started.
+**Date:** 20 December 2026
+**Current position:** D4.0 discovery and D4.1?D4.5 are implemented locally and uncommitted. D4.6 hardening is in progress; PostgreSQL restricted-role, fresh/upgrade migration, concurrency and full backend regression checks have passed. D4.4 PostgreSQL API-path verification and independent FCC review remain.
 **Architecture:** MOVA Enterprise System Architecture v2.1
 **Related decisions:** ADR-020, ADR-031, ADR-032 and ADR-034.
 
@@ -84,11 +84,11 @@ D4 does not include a BPMN designer or free-form expression editor. The API rema
 ## 8. Delivery slices
 
 1. **D4.0 — Discovery and design:** map tenant/org context, authorization, resolver services, governance, audit/outbox, API and frontend conventions; identify unsupported resolver rules. Complete.
-2. **D4.1 — Persistence and lifecycle:** app, models, migrations, permissions, constraints, FORCE RLS, immutable version enforcement and concurrency tests. Not started.
-3. **D4.2 — Schema and validation:** typed schema, parser, semantic validation and negative tests. Planned.
-4. **D4.3 — Simulation:** deterministic pure simulation using synthetic data and side-effect tests. Planned.
-5. **D4.4 — Governance and API:** extend GovernanceChange, add endpoints, audit/outbox evidence and authorization tests. Planned.
-6. **D4.5 — Operator interface:** definition list/editor, validation, simulation, history and governance controls. Planned.
+2. **D4.1 — Persistence and lifecycle:** app, models, migrations, permissions, constraints, FORCE RLS, immutable version enforcement and concurrency tests. Implemented locally; SQLite and gated PostgreSQL evidence recorded.
+3. **D4.2 — Schema and validation:** typed schema, parser, semantic validation and negative tests. Implemented locally; focused SQLite and gated PostgreSQL evidence recorded.
+4. **D4.3 — Simulation:** deterministic read-only simulation using synthetic data and side-effect tests. Implemented locally; 25 focused tests passed.
+5. **D4.4 — Governance and API:** extend GovernanceChange, add endpoints, audit/outbox evidence and authorization tests. Backend slice implemented locally; 5 focused API tests passed. D4.4 PostgreSQL verification remains for D4.6.
+6. **D4.5 — Operator interface:** definition list/editor, stage and approval-group configuration, typed guard entry, validation, simulation, version history and governance controls. Implemented locally; 48 frontend tests passed, TypeScript passed and ESLint has no errors. Production build verification is pending local dependency installation.
 7. **D4.6 — Hardening:** fresh and upgrade migrations, PostgreSQL RLS/constraint/concurrency tests, independent review, defect resolution and documentation closeout. Planned.
 
 ## 9. Acceptance criteria

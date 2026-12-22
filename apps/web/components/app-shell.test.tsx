@@ -1,5 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/app-shell";
 import { SessionProvider } from "@/components/session-provider";
@@ -62,6 +62,10 @@ function renderShell() {
 }
 
 describe("AppShell", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("renders permission-aware navigation from server-granted permissions", async () => {
     installSessionFetch(payload());
     renderShell();
@@ -104,6 +108,25 @@ describe("AppShell", () => {
     await waitFor(() => expect(screen.getByText("No access yet")).toBeTruthy());
     expect(screen.queryByText("dashboard content")).toBeNull();
     expect(screen.getAllByText("Sign out").length).toBeGreaterThan(0);
+  });
+
+  it("hides the Workflows entry without workflow.definition.read", async () => {
+    installSessionFetch(payload());
+    renderShell();
+    await waitFor(() => expect(screen.getByText("dashboard content")).toBeTruthy());
+    const nav = within(screen.getByRole("navigation", { name: "Primary" }));
+    expect(nav.queryByText("Workflows")).toBeNull();
+  });
+
+  it("shows the Workflows entry to users with workflow.definition.read", async () => {
+    installSessionFetch(
+      payload({ permissions: ["organization.site.read", "organization.read", "workflow.definition.read"] }),
+    );
+    renderShell();
+    await waitFor(() => expect(screen.getByText("dashboard content")).toBeTruthy());
+    const nav = within(screen.getByRole("navigation", { name: "Primary" }));
+    const link = nav.getByText("Workflows");
+    expect(link.closest("a")?.getAttribute("href")).toBe("/workflows");
   });
 
   it("prompts for organization selection when several organizations exist and none is active", async () => {

@@ -33,6 +33,8 @@ ACTION_ASSIGNMENT_READ = "authorization.assignment.read"
 ACTION_ASSIGNMENT_MANAGE = "authorization.assignment.manage"
 ACTION_DELEGATION_READ = "authorization.delegation.read"
 ACTION_DELEGATION_MANAGE = "authorization.delegation.manage"
+ACTION_WORKFLOW_DEFINITION_READ = "workflow.definition.read"
+ACTION_WORKFLOW_DEFINITION_MANAGE = "workflow.definition.manage"
 
 
 class HasTenantContext(BasePermission):

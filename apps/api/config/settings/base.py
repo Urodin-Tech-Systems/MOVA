@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     "platform_core.authorization",
     "platform_core.audit",
     "platform_core.events",
+    "platform_core.workflow",
 ]
 
 MIDDLEWARE = [

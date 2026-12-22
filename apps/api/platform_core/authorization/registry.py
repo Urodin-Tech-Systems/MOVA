@@ -127,6 +127,19 @@ PERMISSIONS: dict[str, PermissionDefinition] = {
         PermissionDefinition(
             "authorization.permission.read", "authorization", "Read permission catalogue"
         ),
+        PermissionDefinition(
+            "workflow.definition.read",
+            "workflow",
+            "Read workflow definitions",
+            requires_organization=True,
+        ),
+        PermissionDefinition(
+            "workflow.definition.manage",
+            "workflow",
+            "Manage workflow definitions",
+            requires_organization=True,
+            is_sensitive=True,
+        ),
         PermissionDefinition("audit.read", "audit", "Read audit events", is_sensitive=True),
         PermissionDefinition(
             "platform.tenant.manage",
